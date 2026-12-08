@@ -1,0 +1,74 @@
+const path = require('path');
+const {expect} = require('@playwright/test');
+
+const FIX = name => path.join(__dirname, 'fixtures', name);
+const QP = 'AQA-84631H-QP-JUN24.pdf', INS = 'AQA-84631H-INS-JUN24.pdf', MS = 'AQA-84631H-MS-JUN24.pdf';
+const GERMAN = 'Edexcel-German-1GN1-2H-que-20260520.pdf', LONG = 'Physics-long-40-pages.pdf';
+
+async function start(page) {
+  await page.goto('/');
+  await expect(page.locator('#count')).not.toHaveText('Loading your papers…');
+}
+
+/** Imports PDFs through the real file input and waits for every card. */
+async function importPdfs(page, names, {dismissSets = true} = {}) {
+  const before = await page.locator('.card').count();
+  await page.setInputFiles('#fileIn', names.map(FIX));
+  if (dismissSets) {
+    // Task 4 may offer to group the papers into a set; tests that don't care say no.
+    const no = page.locator('[data-setno]');
+    if (await no.isVisible({timeout: 4000}).catch(() => false)) await no.click();
+  }
+  await expect(page.locator('.scrim')).toHaveCount(0, {timeout: 20000});
+  await expect.poll(async () => page.locator('.card').count(), {timeout: 20000}).toBeGreaterThan(before);
+}
+
+async function openPaper(page, title) {
+  await page.locator('.card', {hasText: title}).locator('[data-open]').click();
+  await expect(page.locator('#viewer')).toBeVisible();
+  await expect.poll(() => page.evaluate(() => window.__pp.view && window.__pp.view.pages[0].sc > 0)).toBe(true);
+}
+
+/** Point on a page's ink canvas, from fractions of its width and height. */
+async function at(page, pageIdx, fx, fy) {
+  const box = await page.locator('.page').nth(pageIdx).locator('canvas.ink').boundingBox();
+  return {x: box.x + box.width * fx, y: box.y + box.height * fy, box};
+}
+
+async function mouseStroke(page, pageIdx, pts) {
+  const p0 = await at(page, pageIdx, pts[0][0], pts[0][1]);
+  await page.mouse.move(p0.x, p0.y); await page.mouse.down();
+  for (const [fx, fy] of pts.slice(1)) {
+    const p = await at(page, pageIdx, fx, fy);
+    await page.mouse.move(p.x, p.y, {steps: 4});
+  }
+  await page.mouse.up();
+}
+
+/** Synthetic pointer stroke (pen or touch) dispatched like a browser would: down on the canvas,
+ *  moves and up on whatever is under the pointer. Lets us test Pencil and palm logic off-device. */
+async function pointerStroke(page, pageIdx, pts, {type = 'pen', width = 1, height = 1, id = 7, holdMs = 0, primary = true} = {}) {
+  const abs = [];
+  for (const [fx, fy] of pts) abs.push(await at(page, pageIdx, fx, fy));
+  await page.evaluate(async ({abs, pageIdx, type, width, height, id, holdMs, primary}) => {
+    const canvas = document.querySelectorAll('.page')[pageIdx].querySelector('canvas.ink');
+    const ev = (kind, p) => new PointerEvent(kind, {bubbles: true, cancelable: true, composed: true, pointerId: id, pointerType: type,
+      isPrimary: primary, clientX: p.x, clientY: p.y, pressure: kind === 'pointerup' ? 0 : 0.6, width, height, buttons: kind === 'pointerup' ? 0 : 1});
+    canvas.dispatchEvent(ev('pointerdown', abs[0]));
+    if (holdMs) await new Promise(r => setTimeout(r, holdMs));
+    for (const p of abs.slice(1)) { (document.elementFromPoint(p.x, p.y) || canvas).dispatchEvent(ev('pointermove', p)); await new Promise(r => setTimeout(r, 8)); }
+    const last = abs[abs.length - 1];
+    (document.elementFromPoint(last.x, last.y) || canvas).dispatchEvent(ev('pointerup', last));
+  }, {abs: abs.map(({x, y}) => ({x, y})), pageIdx, type, width, height, id, holdMs, primary});
+}
+
+const inkCount = (page, i) => page.evaluate(i => (window.__pp.view.ink[i] || []).length, i);
+
+/** A horizontal zigzag (scratch-out) across a box, in page fractions. */
+function zigzag(x0, x1, y, h, n = 7) {
+  const pts = [];
+  for (let k = 0; k <= n; k++) pts.push([k % 2 ? x1 : x0, y - h / 2 + (h * k) / n]);
+  return pts;
+}
+
+module.exports = {FIX, QP, INS, MS, GERMAN, LONG, start, importPdfs, openPaper, at, mouseStroke, pointerStroke, inkCount, zigzag};

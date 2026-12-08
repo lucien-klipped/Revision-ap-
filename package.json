@@ -1,0 +1,12 @@
+{
+  "name": "paperpad",
+  "private": true,
+  "description": "Dev-only test tooling for PaperPad. The app itself has no build step or runtime dependencies.",
+  "scripts": {
+    "serve": "python3 -m http.server 8765",
+    "test": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.63.0"
+  }
+}

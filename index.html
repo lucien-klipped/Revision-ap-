@@ -68,10 +68,10 @@ button[aria-pressed=true] .sw{border-color:#fff}
 .tb .timer.over{background:var(--red)}
 .zl{font-variant-numeric:tabular-nums}
 .main{flex:1;display:flex;min-height:0}
-.pane{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-x pan-y}
+.pane{flex:1;overflow:auto;-webkit-overflow-scrolling:touch;overscroll-behavior:contain;touch-action:pan-x pan-y;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
 .pane.finger,.pane.finger .ink{touch-action:none}
 .pages{padding:22px 12px 40vh;display:flex;flex-direction:column;align-items:center;gap:22px;width:max-content;min-width:100%}
-.page{position:relative;background:#fff;box-shadow:0 2px 12px rgba(0,0,0,.4);flex:none}
+.page{position:relative;background:#fff;box-shadow:0 2px 12px rgba(0,0,0,.4);flex:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
 .page canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 .page .ink{touch-action:pan-x pan-y}
 .pnum{position:absolute;left:0;top:-19px;font-size:12px;color:#9aa1ab}
@@ -402,6 +402,7 @@ function scratchTargets(list, s, rw, rh, dur) {
 }
 
 /* ---------- a scrollable, zoomable PDF with an ink layer per page ---------- */
+const CANVAS_MAX = 8e6, PIXEL_BUDGET = 40e6; // pixels per canvas; pixels across all painted canvases
 class DocView {
   constructor(host, paper, pdf, opts) {
     this.host = host; this.paper = paper; this.pdf = pdf; this.edit = !!opts.edit;
@@ -417,8 +418,15 @@ class DocView {
       this.addPage({i, w: vp.width, h: vp.height, page});
     }
     for (let b = 0; b < (this.paper.blank || 0); b++) this.addPage({i: this.pages.length, w: 595, h: 842, blank: true});
-    this.layout(); this.bindGestures();
-    this.onResize = () => { this.layout(); this.rerender(); }; window.addEventListener('resize', this.onResize);
+    this.layout(); this.bindGestures(); if (this.edit) this.bindInkHost();
+    // Pages released by the memory budget don't get a new IntersectionObserver callback while they stay
+    // inside its margin, so repaint any page that is on screen but unpainted as the user scrolls.
+    this.onScroll = () => { if (this.st) return; this.st = requestAnimationFrame(() => { this.st = 0; this.ensureVisible(); }); };
+    this.host.addEventListener('scroll', this.onScroll, {passive: true});
+    // The observer can report the first pages before they have a size (Safari), and won't report them
+    // again once laid out, so paint whatever is on screen now.
+    this.ensureVisible();
+    this.onResize = () => { this.layout(); this.rerender(); this.ensureVisible(); }; window.addEventListener('resize', this.onResize);
   }
   addPage(pg) {
     const el = document.createElement('div'); el.className = 'page'; el._pg = pg;
@@ -442,15 +450,22 @@ class DocView {
     clearTimeout(this.rt); this.rt = setTimeout(() => this.rerender(), live ? 250 : 0);
   }
   rerender() { for (const pg of this.pages) if (pg.vis) this.schedule(pg); }
+  ensureVisible() {
+    const r = this.host.getBoundingClientRect();
+    for (const pg of this.pages) {
+      if (pg.sc) continue; const b = pg.el.getBoundingClientRect();
+      if (b.bottom > r.top - r.height * 0.5 && b.top < r.bottom + r.height * 0.5) { pg.vis = true; this.schedule(pg); }
+    }
+  }
   schedule(pg) {
     if (pg.queued) return; pg.queued = true;
-    this.q = this.q.then(() => { pg.queued = false; return this.paint(pg); }).catch(() => {});
+    this.q = this.q.then(() => { pg.queued = false; return this.paint(pg); }).catch(e => console.warn('PaperPad: page paint failed', pg.i, e));
   }
   release(pg) { pg.pdfc.width = pg.pdfc.height = 0; pg.inkc.width = pg.inkc.height = 0; pg.sc = 0; }
   async paint(pg) {
     if (!pg.vis || this.dead) return;
-    const cssW = pg.el.clientWidth, dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const sc = Math.min(cssW * dpr / pg.w, Math.sqrt(12e6 / (pg.w * pg.h)));
+    const cssW = pg.el.clientWidth, dpr = Math.min(window.devicePixelRatio || 1, 2); if (!cssW) return;
+    const sc = Math.min(cssW * dpr / pg.w, Math.sqrt(CANVAS_MAX / (pg.w * pg.h)));
     if (Math.abs(sc - pg.sc) < 0.01) return;
     const W = Math.round(pg.w * sc), H = Math.round(pg.h * sc);
     const tmp = document.createElement('canvas'); tmp.width = W; tmp.height = H; const tctx = tmp.getContext('2d');
@@ -458,8 +473,19 @@ class DocView {
     else { tctx.fillStyle = '#fff'; tctx.fillRect(0, 0, W, H); await pg.page.render({canvasContext: tctx, viewport: pg.page.getViewport({scale: sc})}).promise; }
     if (!pg.vis || this.dead) return;
     pg.pdfc.width = W; pg.pdfc.height = H; pg.pdfc.getContext('2d').drawImage(tmp, 0, 0); tmp.width = tmp.height = 0;
-    pg.sc = sc; this.drawInk(pg);
+    pg.sc = sc; this.drawInk(pg); this.budget(pg);
   }
+  /* iOS Safari kills the tab when canvases use too much memory: keep the painted total under a budget
+     by releasing the pages furthest from the screen (never one that is on screen now). */
+  budget(keep) {
+    const px = pg => pg.pdfc.width * pg.pdfc.height + pg.inkc.width * pg.inkc.height;
+    let total = this.pages.reduce((t, pg) => t + px(pg), 0); if (total <= PIXEL_BUDGET) return;
+    const r = this.host.getBoundingClientRect(), mid = r.top + r.height / 2;
+    const far = this.pages.filter(pg => pg !== keep && pg.sc).map(pg => { const b = pg.el.getBoundingClientRect(); return {pg, on: b.bottom > r.top && b.top < r.bottom, d: Math.abs((b.top + b.bottom) / 2 - mid)}; })
+      .filter(x => !x.on).sort((a, b) => b.d - a.d);
+    for (const x of far) { if (total <= PIXEL_BUDGET) break; total -= px(x.pg); this.release(x.pg); x.pg.vis = false; }
+  }
+  pixels() { return this.pages.reduce((t, pg) => t + pg.pdfc.width * pg.pdfc.height + pg.inkc.width * pg.inkc.height, 0); }
   drawInk(pg) {
     const c = pg.inkc; if (!pg.sc) return;
     if (c.width !== pg.pdfc.width || c.height !== pg.pdfc.height) { c.width = pg.pdfc.width; c.height = pg.pdfc.height; }
@@ -468,32 +494,53 @@ class DocView {
     if (this.cur && this.cur.pg === pg && this.cur.s && this.cur.s.t === 'h') hlStroke(ctx, this.cur.s, c.width, c.height);
   }
   /* pencil input */
-  bindInk(pg) {
-    const c = pg.inkc;
-    c.addEventListener('pointerdown', e => this.down(e, pg));
-    c.addEventListener('pointermove', e => this.move(e));
-    c.addEventListener('pointerup', e => this.up(e));
-    c.addEventListener('pointercancel', e => this.up(e));
+  bindInk(pg) { pg.inkc.addEventListener('pointerdown', e => this.down(e, pg)); }
+  /* Moves and ends are taken on the scroll host: with pointer capture they arrive from the first page's
+     canvas; if capture fails (some iOS versions), they still arrive here from whatever is under the pen.
+     Either way the stroke stays on the page where it started. pointercancel (iOS) commits the stroke. */
+  bindInkHost() {
+    const h = this.host;
+    h.addEventListener('pointermove', e => this.move(e));
+    h.addEventListener('pointerup', e => this.up(e));
+    h.addEventListener('pointercancel', e => this.up(e));
   }
-  canDraw(e) { return this.edit && !this.pinch && (e.pointerType !== 'touch' || S.finger); }
+  canDraw(e) {
+    if (!this.edit || this.pinch) return false;
+    if (e.pointerType === 'pen') { lastPen = performance.now(); return true; }
+    if (e.pointerType !== 'touch') return true;
+    // Finger drawing is opt-in. Even then, ignore palm-sized contacts, a second finger, and any
+    // touch shortly after the Pencil was used (the hand resting while writing).
+    return S.finger && e.isPrimary !== false && (e.width || 0) <= PALM && (e.height || 0) <= PALM && performance.now() - lastPen > 1500;
+  }
   down(e, pg) {
     if (!this.canDraw(e) || this.cur) return;
     e.preventDefault(); try { pg.inkc.setPointerCapture(e.pointerId); } catch (_) {}
     this.cur = {pg, r: pg.inkc.getBoundingClientRect(), id: e.pointerId, t0: performance.now(), type: e.pointerType};
     if (T.tool === 'er') { this.cur.removed = []; this.erase(e); return; }
     this.cur.s = {t: T.tool === 'hl' ? 'h' : 'p', c: T.tool === 'hl' ? HL : T.color, w: T.tool === 'hl' ? 0.014 : SIZES[T.size], p: []};
-    this.cur.drawn = 1; this.addPts(e); this.live();
+    this.cur.drawn = 1; this.addPts(e);
+    if (e.pointerType === 'touch') { this.cur.x0 = e.clientX; this.cur.y0 = e.clientY; this.cur.held = true; return; }
+    this.live();
   }
   move(e) {
     const c = this.cur; if (!c || c.id !== e.pointerId) return; e.preventDefault();
+    if (c.type === 'pen') lastPen = performance.now();
     if (T.tool === 'er') { this.erase(e); return; }
+    if (c.held) {
+      // A finger that rests before moving is a palm or a long press, not writing.
+      if (performance.now() - c.t0 > REST_MS) { this.cancelStroke(); return; }
+      if (Math.hypot(e.clientX - c.x0, e.clientY - c.y0) < 4) return;
+      c.held = false;
+    }
     this.addPts(e); this.live();
   }
+  cancelStroke() { const c = this.cur; if (!c) return; this.cur = null; this.drawInk(c.pg); }
   addPts(e) {
     const c = this.cur, evs = (e.getCoalescedEvents && e.getCoalescedEvents().length) ? e.getCoalescedEvents() : [e];
     for (const ev of evs) {
       let p = ev.pressure; if (ev.pointerType !== 'pen' || !p) p = 0.5;
-      c.s.p.push(+((ev.clientX - c.r.left) / c.r.width).toFixed(4), +((ev.clientY - c.r.top) / c.r.height).toFixed(4), +p.toFixed(2));
+      const cl = v => Math.max(-0.02, Math.min(1.02, v));
+      c.s.p.push(+cl((ev.clientX - c.r.left) / c.r.width).toFixed(4), +cl((ev.clientY - c.r.top) / c.r.height).toFixed(4), +p.toFixed(2));
     }
   }
   live() {
@@ -515,6 +562,7 @@ class DocView {
   }
   up(e) {
     const c = this.cur; if (!c || c.id !== e.pointerId) return; this.cur = null; const pg = c.pg;
+    if (c.held) { this.drawInk(pg); return; } // a finger tap or rest that never moved: no ink
     if (T.tool === 'er') { if (c.removed.length) this.commit({pg: pg.i, added: [], removed: c.removed}); return; }
     const s = c.s; if (!s.p.length) return;
     const list = this.ink[pg.i] || (this.ink[pg.i] = []);
@@ -535,15 +583,18 @@ class DocView {
   bindGestures() {
     const h = this.host, dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
     const stylus = e => [...e.touches].some(t => t.touchType === 'stylus');
+    const penBusy = () => this.cur && this.cur.type === 'pen';
+    h.addEventListener('contextmenu', e => e.preventDefault());
+    h.addEventListener('selectstart', e => e.preventDefault());
     h.addEventListener('touchstart', e => {
-      if (this.edit && stylus(e)) { e.preventDefault(); return; }
+      if (this.edit && (stylus(e) || penBusy())) { e.preventDefault(); return; }
       if (e.touches.length === 2) {
         if (this.cur && this.cur.type === 'touch') { this.cur = null; const pg = this.pages.find(p => p.vis); if (pg) this.drawInk(pg); }
         this.pinch = {d0: dist(e.touches), z0: this.zoom}; e.preventDefault();
       }
     }, {passive: false});
     h.addEventListener('touchmove', e => {
-      if (this.edit && stylus(e)) { e.preventDefault(); return; }
+      if (this.edit && (stylus(e) || penBusy())) { e.preventDefault(); return; }
       if (this.pinch && e.touches.length === 2) {
         e.preventDefault();
         const t = e.touches; this.setZoom(this.pinch.z0 * dist(t) / this.pinch.d0, (t[0].clientX + t[1].clientX) / 2, (t[0].clientY + t[1].clientY) / 2, true);
@@ -557,6 +608,7 @@ class DocView {
 document.addEventListener('gesturestart', e => e.preventDefault());
 
 /* ---------- viewer ---------- */
+let lastPen = -1e9; const PALM = 40, REST_MS = 450;
 let view = null, side = null, paper = null, undoS = [], redoS = [], dirty = new Set(), saveT = 0;
 
 function buildToolbar() {
@@ -754,7 +806,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') { const s = 
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 loadLib();
-window.__pp = {get view() { return view; }, S, T, scratchTargets};
+window.__pp = {get view() { return view; }, S, T, scratchTargets, budget: PIXEL_BUDGET};
 }
 </script>
 </body>
