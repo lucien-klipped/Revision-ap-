@@ -29,13 +29,25 @@ async function openPaper(page, title) {
   await expect.poll(() => page.evaluate(() => window.__pp.view && window.__pp.view.pages[0].sc > 0)).toBe(true);
 }
 
+/** Scrolls the paper so a point on a page (in page fractions) is in the middle of the screen. */
+async function reveal(page, pageIdx, fx, fy) {
+  await page.evaluate(({pageIdx, fx, fy}) => {
+    const host = document.querySelector('#pane'), el = document.querySelectorAll('#pane .page')[pageIdx];
+    const r = el.getBoundingClientRect(), h = host.getBoundingClientRect();
+    host.scrollTop += r.top + r.height * fy - (h.top + h.height / 2);
+    host.scrollLeft += r.left + r.width * fx - (h.left + h.width / 2);
+  }, {pageIdx, fx, fy});
+  await page.waitForTimeout(60);
+}
+
 /** Point on a page's ink canvas, from fractions of its width and height. */
 async function at(page, pageIdx, fx, fy) {
-  const box = await page.locator('.page').nth(pageIdx).locator('canvas.ink').boundingBox();
+  const box = await page.locator('#pane .page').nth(pageIdx).locator('canvas.ink').boundingBox();
   return {x: box.x + box.width * fx, y: box.y + box.height * fy, box};
 }
 
 async function mouseStroke(page, pageIdx, pts) {
+  await reveal(page, pageIdx, pts[0][0], pts[0][1]);
   const p0 = await at(page, pageIdx, pts[0][0], pts[0][1]);
   await page.mouse.move(p0.x, p0.y); await page.mouse.down();
   for (const [fx, fy] of pts.slice(1)) {
@@ -48,6 +60,7 @@ async function mouseStroke(page, pageIdx, pts) {
 /** Synthetic pointer stroke (pen or touch) dispatched like a browser would: down on the canvas,
  *  moves and up on whatever is under the pointer. Lets us test Pencil and palm logic off-device. */
 async function pointerStroke(page, pageIdx, pts, {type = 'pen', width = 1, height = 1, id = 7, holdMs = 0, primary = true} = {}) {
+  await reveal(page, pageIdx, pts[0][0], pts[0][1]);
   const abs = [];
   for (const [fx, fy] of pts) abs.push(await at(page, pageIdx, fx, fy));
   await page.evaluate(async ({abs, pageIdx, type, width, height, id, holdMs, primary}) => {
@@ -71,4 +84,4 @@ function zigzag(x0, x1, y, h, n = 7) {
   return pts;
 }
 
-module.exports = {FIX, QP, INS, MS, GERMAN, LONG, start, importPdfs, openPaper, at, mouseStroke, pointerStroke, inkCount, zigzag};
+module.exports = {reveal, FIX, QP, INS, MS, GERMAN, LONG, start, importPdfs, openPaper, at, mouseStroke, pointerStroke, inkCount, zigzag};

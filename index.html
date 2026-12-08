@@ -394,6 +394,7 @@ function scratchTargets(list, s, rw, rh, dur) {
   if (rev < 3 || ext < 14 || len < 3 * ext || mean < 0.5 * ext) return null;
   const pad = 6, inBox = (x, y) => x >= x0 - pad && x <= x1 + pad && y >= y0 - pad && y <= y1 + pad;
   const hits = list.filter(t => {
+    if (!t.p) return false;
     const b = t.p, m = b.length / 3; let k = 0;
     for (let i = 0; i < m; i++) if (inBox(b[i * 3] * rw, b[i * 3 + 1] * rh)) k++;
     return k / m >= 0.35;
@@ -554,6 +555,7 @@ class DocView {
     const x = e.clientX - c.r.left, y = e.clientY - c.r.top, R = 12;
     const keep = [];
     for (const s of list) {
+      if (!s.p) { keep.push(s); continue; }
       const a = s.p, n = a.length / 3, wpx = s.w * c.r.width / 2; let hit = false;
       for (let i = 0; i < n && !hit; i++) if (Math.hypot(a[i * 3] * c.r.width - x, a[i * 3 + 1] * c.r.height - y) <= R + wpx) hit = true;
       if (hit) c.removed.push(s); else keep.push(s);
