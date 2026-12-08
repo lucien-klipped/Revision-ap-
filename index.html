@@ -23,7 +23,8 @@
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%;overflow-x:clip;-webkit-user-select:none;user-select:none}
-input{-webkit-user-select:text;user-select:text}
+input,textarea{-webkit-user-select:text;user-select:text}
+.sheet textarea{width:100%;min-height:120px;font:16px/1.4 inherit;font-family:inherit;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);resize:vertical}
 button{font:inherit;color:inherit}
 [hidden]{display:none!important}
 .lib{min-height:100%;padding:calc(env(safe-area-inset-top,0px) + 24px) max(4vw,16px,env(safe-area-inset-right,0px)) 48px max(4vw,16px,env(safe-area-inset-left,0px))}
@@ -138,6 +139,7 @@ button[aria-pressed=true] .sw{border-color:#fff}
     <button data-tool="hl" aria-label="Highlighter" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/></svg></button>
     <button data-tool="er" aria-label="Eraser" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg></button>
     <button data-tool="lasso" aria-label="Lasso select" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M7 21c-1.5 0-2.5-1-2.5-2.2 0-1.5 1.6-2.3 3.4-2.3"/><path d="M8 16.5C5 15.3 3 13.3 3 11c0-4 4-7 9-7s9 3 9 7-4 7-9 7c-1.4 0-2.8-.2-4-.5" stroke-dasharray="3 3"/></svg></button>
+    <button data-tool="text" aria-label="Text box" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M5 6V4h14v2"/><path d="M12 4v16"/><path d="M9 20h6"/></svg></button>
     <span class="sep"></span>
     <span id="colors" style="display:contents"></span>
     <span class="sep"></span>
@@ -501,7 +503,24 @@ function hlStroke(ctx, s, W, H) {
 }
 function paintStrokes(ctx, list, W, H) {
   for (const s of list) if (s.t === 'h') hlStroke(ctx, s, W, H);
-  for (const s of list) if (s.t !== 'h') penSegs(ctx, s, W, H, 1, true);
+  for (const s of list) if (s.t === 'p') penSegs(ctx, s, W, H, 1, true);
+  for (const s of list) if (s.t === 'x') textItem(ctx, s, W, H);
+}
+const TEXT_SIZES = [0.016, 0.02, 0.026]; // font size as a fraction of page width (about 10, 12 and 15 pt on A4)
+function textItem(ctx, s, W, H) {
+  const fs = s.size * W; ctx.save(); ctx.fillStyle = s.c; ctx.textBaseline = 'top'; ctx.font = '500 ' + fs + 'px ' + TEXT_FONT;
+  String(s.text).split('\n').forEach((l, i) => ctx.fillText(l, s.x * W, s.y * H + i * fs * 1.25 + fs * 0.1));
+  ctx.restore();
+}
+function textDialog(title, value = '') {
+  return new Promise(res => {
+    const m = modal('<h2>' + esc(title) + '</h2><textarea id="tbox" aria-label="Text">' + esc(value) + '</textarea>' +
+      '<div class="row">' + (value ? '<button class="btn danger" data-del>Delete</button>' : '') + '<button class="btn" data-x>Cancel</button><button class="btn primary" data-ok>Done</button></div>');
+    const ta = m.el.querySelector('#tbox'); setTimeout(() => { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }, 50);
+    m.el.querySelector('[data-x]').onclick = () => { m.close(); res(null); };
+    m.el.querySelector('[data-ok]').onclick = () => { m.close(); res(ta.value.replace(/\s+$/, '')); };
+    const d = m.el.querySelector('[data-del]'); if (d) d.onclick = () => { m.close(); res(''); };
+  });
 }
 function drawLines(ctx, W, H) {
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, W, H);
@@ -684,6 +703,7 @@ class DocView {
     if (sel && sel.pg === pg) {
       const dx = (c && c.mode === 'drag') ? c.dx : 0, dy = (c && c.mode === 'drag') ? c.dy : 0;
       if (dx || dy) { ctx.setLineDash([]); paintStrokes(ctx, sel.items.map(s => moved(s, dx, dy)), W, H); ctx.setLineDash([6 * k, 5 * k]); }
+      if (sel.quiet) { ctx.restore(); return; }
       const b = unionBounds(sel.items, W, H), pad = 6 * k;
       ctx.fillStyle = 'rgba(29,78,216,.06)'; ctx.fillRect(b.x0 - pad + dx * W, b.y0 - pad + dy * H, b.x1 - b.x0 + pad * 2, b.y1 - b.y0 + pad * 2);
       ctx.strokeRect(b.x0 - pad + dx * W, b.y0 - pad + dy * H, b.x1 - b.x0 + pad * 2, b.y1 - b.y0 + pad * 2);
@@ -720,6 +740,7 @@ class DocView {
     e.preventDefault(); try { pg.inkc.setPointerCapture(e.pointerId); } catch (_) {}
     this.cur = {pg, r: pg.inkc.getBoundingClientRect(), id: e.pointerId, t0: performance.now(), type: e.pointerType};
     if (T.tool === 'lasso') { this.lassoDown(e); return; }
+    if (T.tool === 'text') { this.textDown(e); return; }
     if (T.tool === 'er') { this.cur.removed = []; this.erase(e); return; }
     this.cur.s = {t: T.tool === 'hl' ? 'h' : 'p', c: T.tool === 'hl' ? HL : T.color, w: T.tool === 'hl' ? 0.014 : SIZES[T.size], p: []};
     this.cur.drawn = 1; this.addPts(e);
@@ -759,7 +780,7 @@ class DocView {
     const x = e.clientX - c.r.left, y = e.clientY - c.r.top, R = 12;
     const keep = [];
     for (const s of list) {
-      if (!s.p) { keep.push(s); continue; }
+      if (!s.p) { const b = itemBounds(s, c.r.width, c.r.height); if (x >= b.x0 - R && x <= b.x1 + R && y >= b.y0 - R && y <= b.y1 + R) c.removed.push(s); else keep.push(s); continue; }
       const a = s.p, n = a.length / 3, wpx = s.w * c.r.width / 2; let hit = false;
       for (let i = 0; i < n && !hit; i++) if (Math.hypot(a[i * 3] * c.r.width - x, a[i * 3 + 1] * c.r.height - y) <= R + wpx) hit = true;
       if (hit) c.removed.push(s); else keep.push(s);
@@ -793,8 +814,32 @@ class DocView {
     if (c.mode === 'lasso') c.poly.push(+x.toFixed(4), +y.toFixed(4)); else { c.dx = x - c.x0; c.dy = y - c.y0; }
     if (!c.raf) c.raf = requestAnimationFrame(() => { c.raf = 0; this.drawInk(c.pg); });
   }
+  textDown(e) {
+    const c = this.cur, [x, y] = this.frac(e), W = c.r.width, H = c.r.height;
+    const hit = (this.ink[c.pg.i] || []).filter(s => s.t === 'x').reverse().find(s => { const b = itemBounds(s, W, H); return x * W >= b.x0 - 6 && x * W <= b.x1 + 6 && y * H >= b.y0 - 6 && y * H <= b.y1 + 6; });
+    c.mode = 'text'; c.x0 = x; c.y0 = y; c.dx = 0; c.dy = 0; c.item = hit || null;
+    if (hit) { this.sel = {pg: c.pg, items: [hit], quiet: true}; c.mode = 'drag'; }
+  }
+  async textUp(c) {
+    const pg = c.pg;
+    if (c.item) { // tap on a text box: edit it (empty deletes it)
+      this.sel = null; this.drawInk(pg);
+      const t = await textDialog('Edit text', c.item.text); if (t === null) return;
+      if (!t) this.replace(pg, [c.item], []); else if (t !== c.item.text) this.replace(pg, [c.item], [{...c.item, text: t}]);
+      this.drawInk(pg); return;
+    }
+    const t = await textDialog('Add text'); if (!t) return;
+    const item = {t: 'x', x: +c.x0.toFixed(4), y: +c.y0.toFixed(4), text: t, size: TEXT_SIZES[T.size], c: T.color};
+    (this.ink[pg.i] || (this.ink[pg.i] = [])).push(item); this.drawInk(pg); this.commit({pg: pg.i, added: [item], removed: []});
+  }
   lassoUp(c) {
     const pg = c.pg;
+    if (c.mode === 'text') { this.textUp(c); return; }
+    if (c.mode === 'drag' && this.sel && this.sel.quiet) {
+      if (Math.hypot(c.dx * c.r.width, c.dy * c.r.height) < 4) { this.textUp(c); return; } // a tap, not a drag
+      const copies = this.sel.items.map(s => moved(s, c.dx, c.dy)); this.replace(pg, this.sel.items, copies);
+      this.sel = null; this.drawInk(pg); return;
+    }
     if (c.mode === 'lasso') {
       const items = c.poly.length >= 6 ? lassoPick(this.ink[pg.i] || [], c.poly, c.r.width, c.r.height) : [];
       this.sel = items.length ? {pg, items} : null;
@@ -864,7 +909,7 @@ function buildToolbar() {
 }
 $('#tb').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.tool) { T.tool = b.dataset.tool; if (T.tool !== 'lasso' && view) view.clearSel(); buildToolbar(); }
+  if (b.dataset.tool) { T.tool = b.dataset.tool; if (T.tool !== 'lasso' && view && view.sel) view.clearSel(); buildToolbar(); }
   if (b.dataset.color) { T.color = b.dataset.color; if (T.tool !== 'pen') T.tool = 'pen'; buildToolbar(); }
   if (b.dataset.size) { T.size = +b.dataset.size; if (T.tool === 'er') T.tool = 'pen'; buildToolbar(); }
 });
@@ -919,7 +964,7 @@ async function openPaper(id) {
       action: a => { undoS.push(a); redoS = []; updUndo(); markDirty(a.pg); },
       zoom: z => { $('#zlab').textContent = Math.round(z * 100) + '%'; },
       sel: sel => {
-        $('#selbar').hidden = !sel;
+        $('#selbar').hidden = !sel || !!sel.quiet;
         if (sel) $('#selcount').textContent = sel.items.length + (sel.items.length === 1 ? ' item' : ' items');
       }
     }});

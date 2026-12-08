@@ -41,6 +41,7 @@ test('import, write, scratch out, undo, zoom, finish, export, and ink survives a
 
   // Leave the paper (flushes the save), reload the app, reopen: the ink is still there.
   await page.locator('#back').click();
+  await expect(page.locator('#lib')).toBeVisible(); // closing the paper has finished saving
   await page.reload();
   await start(page);
   await openPaper(page, 'QP-JUN24');
