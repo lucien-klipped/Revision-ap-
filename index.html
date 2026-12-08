@@ -99,6 +99,7 @@ button[aria-pressed=true] .sw{border-color:#fff}
 .sheet input[type=text],.sheet input[type=number]{width:100%;font-size:16px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink)}
 .row{display:flex;gap:10px;justify-content:flex-end;margin-top:18px;flex-wrap:wrap}
 .list{display:flex;flex-direction:column;gap:6px;margin:8px 0}
+.list button small{color:var(--muted);font-weight:400}
 .list button{text-align:left;border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:10px 12px;min-height:44px;cursor:pointer}
 .tog{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
 .tog small{display:block;color:var(--muted)}
@@ -128,6 +129,7 @@ button[aria-pressed=true] .sw{border-color:#fff}
   </div>
   <div id="grid" class="grid"></div>
   <input type="file" id="fileIn" accept="application/pdf,.pdf" multiple hidden>
+  <input type="file" id="backupIn" accept=".zip,application/zip" hidden>
 </section>
 
 <section class="viewer" id="viewer" hidden>
@@ -1095,22 +1097,122 @@ $('#exportBtn').onclick = async () => {
     m.el.querySelector('#ep').textContent = 'Ready: ' + name;
     m.el.querySelector('#er').innerHTML = '<button class="btn" data-x>Close</button><button class="btn primary" data-go>Share or save</button>';
     m.el.querySelector('[data-x]').onclick = m.close;
-    m.el.querySelector('[data-go]').onclick = async () => {
-      const file = new File([blob], name, {type: 'application/pdf'});
-      try { if (navigator.canShare && navigator.canShare({files: [file]})) { await navigator.share({files: [file], title: name}); return; } }
-      catch (e) { if (e.name === 'AbortError') return; }
-      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
-      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 5000);
-    };
+    m.el.querySelector('[data-go]').onclick = () => shareOrDownload(blob, name, 'application/pdf');
   } catch (e) { m.el.querySelector('#ep').textContent = 'Export failed. Try again, or export fewer extra pages.'; m.el.querySelector('#er').innerHTML = '<button class="btn" data-x>Close</button>'; m.el.querySelector('[data-x]').onclick = m.close; }
 };
+
+/* ---------- backup and restore: a plain .zip (stored, not compressed) ---------- */
+const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+function crc32(u8) { let c = 0xffffffff; for (let i = 0; i < u8.length; i++) c = CRC[(c ^ u8[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
+/** entries: [{name, data: Uint8Array}] -> Blob. Parts are kept separate so big PDFs are not copied into one string. */
+function makeZip(entries) {
+  const enc = new TextEncoder(), parts = [], central = []; let off = 0;
+  const d = new Date(), time = (d.getHours() << 11) | (d.getMinutes() << 5) | (d.getSeconds() >> 1), date = ((d.getFullYear() - 1980) << 9) | ((d.getMonth() + 1) << 5) | d.getDate();
+  for (const e of entries) {
+    const name = enc.encode(e.name), crc = crc32(e.data), h = new DataView(new ArrayBuffer(30));
+    [[0, 0x04034b50, 4], [4, 20, 2], [6, 0x0800, 2], [8, 0, 2], [10, time, 2], [12, date, 2], [14, crc, 4], [18, e.data.length, 4], [22, e.data.length, 4], [26, name.length, 2], [28, 0, 2]]
+      .forEach(([o, v, n]) => n === 4 ? h.setUint32(o, v, true) : h.setUint16(o, v, true));
+    parts.push(h.buffer, name, e.data);
+    const c = new DataView(new ArrayBuffer(46));
+    [[0, 0x02014b50, 4], [4, 20, 2], [6, 20, 2], [8, 0x0800, 2], [10, 0, 2], [12, time, 2], [14, date, 2], [16, crc, 4], [20, e.data.length, 4], [24, e.data.length, 4], [28, name.length, 2], [42, off, 4]]
+      .forEach(([o, v, n]) => n === 4 ? c.setUint32(o, v, true) : c.setUint16(o, v, true));
+    central.push(c.buffer, name); off += 30 + name.length + e.data.length;
+  }
+  const cdSize = central.reduce((t, b) => t + b.byteLength, 0), end = new DataView(new ArrayBuffer(22));
+  [[0, 0x06054b50, 4], [8, entries.length, 2], [10, entries.length, 2], [12, cdSize, 4], [16, off, 4]].forEach(([o, v, n]) => n === 4 ? end.setUint32(o, v, true) : end.setUint16(o, v, true));
+  return new Blob([...parts, ...central, end.buffer], {type: 'application/zip'});
+}
+/** Reads a stored (uncompressed) zip: returns Map name -> Uint8Array view. */
+function readZip(buf) {
+  const v = new DataView(buf), u8 = new Uint8Array(buf), dec = new TextDecoder(); let e = buf.byteLength - 22;
+  while (e >= 0 && v.getUint32(e, true) !== 0x06054b50) e--;
+  if (e < 0) throw new Error('not a zip');
+  const count = v.getUint16(e + 10, true); let p = v.getUint32(e + 16, true); const out = new Map();
+  for (let i = 0; i < count; i++) {
+    if (v.getUint32(p, true) !== 0x02014b50) throw new Error('bad zip');
+    const method = v.getUint16(p + 10, true), size = v.getUint32(p + 20, true), nl = v.getUint16(p + 28, true), xl = v.getUint16(p + 30, true), cl = v.getUint16(p + 32, true), lo = v.getUint32(p + 42, true);
+    const name = dec.decode(u8.subarray(p + 46, p + 46 + nl));
+    if (method !== 0) throw new Error('compressed zip');
+    const start = lo + 30 + v.getUint16(lo + 26, true) + v.getUint16(lo + 28, true);
+    out.set(name, u8.subarray(start, start + size)); p += 46 + nl + xl + cl;
+  }
+  return out;
+}
+async function allInk() {
+  const d = await db();
+  return new Promise((res, rej) => {
+    const out = {}; const t = d.transaction('ink'); const r = t.objectStore('ink').openCursor();
+    r.onsuccess = () => { const c = r.result; if (c) { out[c.key] = c.value; c.continue(); } };
+    t.oncomplete = () => res(out); t.onerror = () => rej(t.error);
+  });
+}
+async function shareOrDownload(blob, name, type) {
+  const file = new File([blob], name, {type});
+  try { if (navigator.canShare && navigator.canShare({files: [file]})) { await navigator.share({files: [file], title: name}); return; } }
+  catch (e) { if (e.name === 'AbortError') return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 5000);
+}
+async function exportBackup() {
+  if (view) await flush();
+  const m = modal('<h2>Backing up</h2><p id="bp">Collecting your papers…</p><div class="meter"><i id="bm"></i></div><div class="row" id="br"></div>');
+  try {
+    const ps = await idb.all('papers'), st = await idb.all('sets'), ink = await allInk();
+    const ids = [...new Set(ps.map(p => p.fileId))], entries = [];
+    for (let i = 0; i < ids.length; i++) {
+      const buf = await idb.get('files', ids[i]); if (buf) entries.push({name: 'files/' + ids[i] + '.pdf', data: new Uint8Array(buf)});
+      m.el.querySelector('#bm').style.width = ((i + 1) / Math.max(1, ids.length) * 90) + '%';
+    }
+    const json = {app: 'PaperPad', version: 1, exported: new Date().toISOString(), papers: ps, sets: st, ink};
+    entries.unshift({name: 'paperpad-backup.json', data: new TextEncoder().encode(JSON.stringify(json))});
+    const blob = makeZip(entries), name = 'PaperPad backup ' + new Date().toISOString().slice(0, 10) + '.zip';
+    m.el.querySelector('#bm').style.width = '100%';
+    m.el.querySelector('#bp').textContent = 'Ready: ' + ps.length + (ps.length === 1 ? ' paper' : ' papers') + ', ' + (blob.size / 1048576).toFixed(1) + ' MB. Save it to Files or iCloud Drive.';
+    m.el.querySelector('#br').innerHTML = '<button class="btn" data-x>Close</button><button class="btn primary" data-go>Share or save</button>';
+    m.el.querySelector('[data-x]').onclick = m.close;
+    m.el.querySelector('[data-go]').onclick = () => shareOrDownload(blob, name, 'application/zip');
+  } catch (e) { m.el.querySelector('#bp').textContent = 'Backup failed: ' + (e.message || e); m.el.querySelector('#br').innerHTML = '<button class="btn" data-x>Close</button>'; m.el.querySelector('[data-x]').onclick = m.close; }
+}
+$('#backupIn').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if (f) importBackup(f); };
+async function importBackup(file) {
+  const m = modal('<h2>Restoring backup</h2><p id="rp">Reading ' + esc(file.name) + '…</p><div class="meter"><i id="rm"></i></div>');
+  try {
+    const zip = readZip(await file.arrayBuffer()), man = zip.get('paperpad-backup.json');
+    if (!man) throw new Error('This isn’t a PaperPad backup');
+    const data = JSON.parse(new TextDecoder().decode(man));
+    if (data.app !== 'PaperPad' || !Array.isArray(data.papers)) throw new Error('This isn’t a PaperPad backup');
+    const have = new Set((await idb.all('papers')).map(p => p.id)), haveSets = new Set((await idb.all('sets')).map(x => x.id));
+    let added = 0, skipped = 0;
+    for (let i = 0; i < data.papers.length; i++) {
+      const p = data.papers[i];
+      if (have.has(p.id)) { skipped++; continue; }
+      const bytes = zip.get('files/' + p.fileId + '.pdf'); if (!bytes) { skipped++; continue; }
+      if (!(await idb.get('files', p.fileId))) await idb.put('files', bytes.slice().buffer, p.fileId);
+      await idb.put('papers', p); added++;
+      for (const k of Object.keys(data.ink || {})) if (k.startsWith(p.id + ':')) await idb.put('ink', data.ink[k], k);
+      m.el.querySelector('#rm').style.width = ((i + 1) / data.papers.length * 100) + '%';
+    }
+    for (const st of data.sets || []) if (!haveSets.has(st.id)) await idb.put('sets', st);
+    m.close(); await loadLib();
+    toast(added + (added === 1 ? ' paper' : ' papers') + ' restored' + (skipped ? ' · ' + skipped + ' already here' : ''), 4000);
+  } catch (e) {
+    m.close();
+    const msg = /zip/.test(e.message || '') ? 'This isn’t a PaperPad backup' : (e.message || String(e));
+    toast('Couldn’t restore: ' + msg, 5000);
+  }
+}
 
 /* settings */
 function openSettings() {
   const m = modal('<h2>Settings</h2>' +
     '<div class="tog"><span>Scribble to erase<small>Scratch quickly back and forth over writing to delete it</small></span><input type="checkbox" id="sScr"' + (S.scratch ? ' checked' : '') + '></div>' +
     '<div class="tog"><span>Draw with finger<small>Off: finger scrolls and pinches, only Apple Pencil writes</small></span><input type="checkbox" id="sFin"' + (S.finger ? ' checked' : '') + '></div>' +
-    '<p style="margin-top:14px" id="sto">Checking storage…</p><div class="row"><button class="btn primary" data-x>Done</button></div>');
+    '<p style="margin-top:14px" id="sto">Checking storage…</p>' +
+    '<div class="list"><button data-bk="export">Export library backup<br><small>Every paper, set and all your writing in one .zip. Keep it in Files or iCloud Drive.</small></button>' +
+    '<button data-bk="import">Import backup<br><small>Adds the papers from a backup. Papers already here are kept as they are.</small></button></div>' +
+    '<div class="row"><button class="btn primary" data-x>Done</button></div>');
+  m.el.querySelector('[data-bk="export"]').onclick = () => { m.close(); exportBackup(); };
+  m.el.querySelector('[data-bk="import"]').onclick = () => { m.close(); $('#backupIn').click(); };
   m.el.querySelector('#sScr').onchange = e => { S.scratch = e.target.checked; saveS(); };
   m.el.querySelector('#sFin').onchange = e => { S.finger = e.target.checked; saveS(); $('#pane').classList.toggle('finger', S.finger); };
   m.el.querySelector('[data-x]').onclick = m.close;
@@ -1125,7 +1227,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') { const s = 
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 loadLib();
-window.__pp = {get view() { return view; }, get side() { return side; }, S, T, scratchTargets, lassoPick, setKey, roleOf, budget: PIXEL_BUDGET};
+window.__pp = {get view() { return view; }, get side() { return side; }, makeZip, readZip, S, T, scratchTargets, lassoPick, setKey, roleOf, budget: PIXEL_BUDGET};
 }
 </script>
 </body>
