@@ -1,5 +1,5 @@
 // PaperPad offline cache: serve cached files first, refresh them in the background.
-const CACHE = 'paperpad-v3';
+const CACHE = 'paperpad-v4';
 const ASSETS = [
   './', 'index.html', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png',
   'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',

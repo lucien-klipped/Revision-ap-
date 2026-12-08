@@ -95,6 +95,9 @@ button[aria-pressed=true] .sw{border-color:#fff}
 .meter{height:8px;background:var(--line);border-radius:4px;overflow:hidden;margin:12px 0}
 .meter i{display:block;height:100%;background:var(--red);width:0}
 .presets{display:flex;gap:8px;flex-wrap:wrap}
+.selbar{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 18px);transform:translateX(-50%);display:flex;align-items:center;gap:6px;padding:6px 8px;background:var(--bar);color:#fff;border-radius:12px;z-index:20;box-shadow:0 8px 24px rgba(0,0,0,.45);font-size:14px;font-weight:600;max-width:calc(100vw - 24px)}
+.selbar button{min-width:40px;height:40px;border:0;border-radius:8px;background:#3d4450;color:#fff;cursor:pointer;padding:0 12px;font:inherit;display:inline-flex;align-items:center;justify-content:center}
+.selbar span#selcount{padding:0 6px;white-space:nowrap}
 .toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 20px);transform:translateX(-50%);background:#14161a;color:#fff;padding:10px 16px;border-radius:10px;z-index:60;font-size:14px;max-width:90vw;box-shadow:0 8px 20px rgba(0,0,0,.3)}
 </style>
 </head>
@@ -124,6 +127,7 @@ button[aria-pressed=true] .sw{border-color:#fff}
     <button data-tool="pen" aria-label="Pen" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button>
     <button data-tool="hl" aria-label="Highlighter" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/></svg></button>
     <button data-tool="er" aria-label="Eraser" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/><path d="M22 21H7"/><path d="m5 11 9 9"/></svg></button>
+    <button data-tool="lasso" aria-label="Lasso select" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M7 21c-1.5 0-2.5-1-2.5-2.2 0-1.5 1.6-2.3 3.4-2.3"/><path d="M8 16.5C5 15.3 3 13.3 3 11c0-4 4-7 9-7s9 3 9 7-4 7-9 7c-1.4 0-2.8-.2-4-.5" stroke-dasharray="3 3"/></svg></button>
     <span class="sep"></span>
     <span id="colors" style="display:contents"></span>
     <span class="sep"></span>
@@ -142,6 +146,12 @@ button[aria-pressed=true] .sw{border-color:#fff}
     <button id="finish" aria-label="Finish and check"><svg viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></svg>Finish</button>
     <button id="exportBtn" aria-label="Export PDF"><svg viewBox="0 0 24 24"><path d="M12 3v12"/><path d="m7 8 5-5 5 5"/><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></svg>Export</button>
   </header>
+  <div class="selbar" id="selbar" hidden role="toolbar" aria-label="Selection">
+    <span id="selcount"></span>
+    <button data-sel="delete">Delete</button>
+    <span id="selcolors" style="display:contents"></span>
+    <button data-sel="done">Done</button>
+  </div>
   <div class="main">
     <div class="pane" id="pane"></div>
     <aside class="side" id="side" hidden>
@@ -338,6 +348,7 @@ async function importFiles(fileList) {
 const COLORS = ['#111111','#1d4ed8','#d92d20','#15803d'];
 const SIZES = [0.0014, 0.0022, 0.0034];
 const HL = '#facc15';
+const TEXT_FONT = '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif';
 const T = {tool: 'pen', color: COLORS[0], size: 1};
 
 function penSegs(ctx, s, W, H, i0, done) {
@@ -370,6 +381,45 @@ function drawLines(ctx, W, H) {
   const gap = H / 34; ctx.strokeStyle = '#c8d3e6'; ctx.lineWidth = Math.max(1, W / 900);
   for (let y = gap * 3; y < H - gap; y += gap) { ctx.beginPath(); ctx.moveTo(W * 0.06, y); ctx.lineTo(W * 0.94, y); ctx.stroke(); }
   ctx.strokeStyle = '#f3b0aa'; ctx.beginPath(); ctx.moveTo(W * 0.14, gap * 2); ctx.lineTo(W * 0.14, H - gap); ctx.stroke();
+}
+
+/* bounds of a stroke or text box, in pixels on a W x H page */
+const measureCtx = document.createElement('canvas').getContext('2d');
+function itemBounds(s, W, H) {
+  if (s.t === 'x') {
+    const fs = s.size * W, ls = (s.text || ' ').split('\n'); measureCtx.font = '500 ' + fs + 'px ' + TEXT_FONT;
+    const w = Math.max(fs, ...ls.map(l => measureCtx.measureText(l).width));
+    return {x0: s.x * W, y0: s.y * H, x1: s.x * W + w, y1: s.y * H + ls.length * fs * 1.25};
+  }
+  const a = s.p, pad = s.w * W; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (let i = 0; i < a.length; i += 3) { const x = a[i] * W, y = a[i + 1] * H; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  return {x0: x0 - pad, y0: y0 - pad, x1: x1 + pad, y1: y1 + pad};
+}
+function unionBounds(list, W, H) {
+  return list.map(s => itemBounds(s, W, H)).reduce((u, b) => ({x0: Math.min(u.x0, b.x0), y0: Math.min(u.y0, b.y0), x1: Math.max(u.x1, b.x1), y1: Math.max(u.y1, b.y1)}));
+}
+function inPoly(x, y, poly) { // poly: flat [x,y,...] in the same units
+  let inside = false;
+  for (let i = 0, j = poly.length - 2; i < poly.length; j = i, i += 2) {
+    const xi = poly[i], yi = poly[i + 1], xj = poly[j], yj = poly[j + 1];
+    if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+/** Items mostly inside a lasso loop (page fractions; W,H give the aspect). */
+function lassoPick(list, poly, W, H) {
+  const px = poly.map((v, i) => v * (i % 2 ? H : W));
+  return list.filter(s => {
+    if (s.t === 'x') { const b = itemBounds(s, W, H); return inPoly((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, px); }
+    const a = s.p, n = a.length / 3; let k = 0;
+    for (let i = 0; i < n; i++) if (inPoly(a[i * 3] * W, a[i * 3 + 1] * H, px)) k++;
+    return k / n >= 0.6;
+  });
+}
+function moved(s, dx, dy) {
+  if (s.t === 'x') return {...s, x: s.x + dx, y: s.y + dy};
+  const p = s.p.slice(); for (let i = 0; i < p.length; i += 3) { p[i] = +(p[i] + dx).toFixed(4); p[i + 1] = +(p[i + 1] + dy).toFixed(4); }
+  return {...s, p};
 }
 
 /* scratch-out: a fast back-and-forth zigzag over existing ink erases it */
@@ -491,8 +541,33 @@ class DocView {
     const c = pg.inkc; if (!pg.sc) return;
     if (c.width !== pg.pdfc.width || c.height !== pg.pdfc.height) { c.width = pg.pdfc.width; c.height = pg.pdfc.height; }
     const ctx = c.getContext('2d'); ctx.clearRect(0, 0, c.width, c.height);
-    paintStrokes(ctx, this.ink[pg.i] || [], c.width, c.height);
+    paintStrokes(ctx, this.visibleInk(pg), c.width, c.height);
     if (this.cur && this.cur.pg === pg && this.cur.s && this.cur.s.t === 'h') hlStroke(ctx, this.cur.s, c.width, c.height);
+    this.drawSel(pg, ctx, c.width, c.height);
+  }
+  /* lasso: the loop being drawn, the selection box and a drag preview */
+  drawSel(pg, ctx, W, H) {
+    const c = this.cur, sel = this.sel; const k = W / (pg.el.clientWidth || W);
+    ctx.save(); ctx.setLineDash([6 * k, 5 * k]); ctx.lineWidth = 1.5 * k; ctx.strokeStyle = '#1d4ed8';
+    if (c && c.mode === 'lasso' && c.pg === pg && c.poly.length > 2) {
+      ctx.beginPath(); ctx.moveTo(c.poly[0] * W, c.poly[1] * H);
+      for (let i = 2; i < c.poly.length; i += 2) ctx.lineTo(c.poly[i] * W, c.poly[i + 1] * H);
+      ctx.stroke();
+    }
+    if (sel && sel.pg === pg) {
+      const dx = (c && c.mode === 'drag') ? c.dx : 0, dy = (c && c.mode === 'drag') ? c.dy : 0;
+      if (dx || dy) { ctx.setLineDash([]); paintStrokes(ctx, sel.items.map(s => moved(s, dx, dy)), W, H); ctx.setLineDash([6 * k, 5 * k]); }
+      const b = unionBounds(sel.items, W, H), pad = 6 * k;
+      ctx.fillStyle = 'rgba(29,78,216,.06)'; ctx.fillRect(b.x0 - pad + dx * W, b.y0 - pad + dy * H, b.x1 - b.x0 + pad * 2, b.y1 - b.y0 + pad * 2);
+      ctx.strokeRect(b.x0 - pad + dx * W, b.y0 - pad + dy * H, b.x1 - b.x0 + pad * 2, b.y1 - b.y0 + pad * 2);
+    }
+    ctx.restore();
+  }
+  /* while a selection is being dragged its strokes are drawn only in their preview position */
+  visibleInk(pg) {
+    const list = this.ink[pg.i] || [], c = this.cur;
+    if (this.sel && this.sel.pg === pg && c && c.mode === 'drag' && (c.dx || c.dy)) return list.filter(s => !this.sel.items.includes(s));
+    return list;
   }
   /* pencil input */
   bindInk(pg) { pg.inkc.addEventListener('pointerdown', e => this.down(e, pg)); }
@@ -517,6 +592,7 @@ class DocView {
     if (!this.canDraw(e) || this.cur) return;
     e.preventDefault(); try { pg.inkc.setPointerCapture(e.pointerId); } catch (_) {}
     this.cur = {pg, r: pg.inkc.getBoundingClientRect(), id: e.pointerId, t0: performance.now(), type: e.pointerType};
+    if (T.tool === 'lasso') { this.lassoDown(e); return; }
     if (T.tool === 'er') { this.cur.removed = []; this.erase(e); return; }
     this.cur.s = {t: T.tool === 'hl' ? 'h' : 'p', c: T.tool === 'hl' ? HL : T.color, w: T.tool === 'hl' ? 0.014 : SIZES[T.size], p: []};
     this.cur.drawn = 1; this.addPts(e);
@@ -526,6 +602,7 @@ class DocView {
   move(e) {
     const c = this.cur; if (!c || c.id !== e.pointerId) return; e.preventDefault();
     if (c.type === 'pen') lastPen = performance.now();
+    if (c.mode) { this.lassoMove(e); return; }
     if (T.tool === 'er') { this.erase(e); return; }
     if (c.held) {
       // A finger that rests before moving is a palm or a long press, not writing.
@@ -565,6 +642,7 @@ class DocView {
   up(e) {
     const c = this.cur; if (!c || c.id !== e.pointerId) return; this.cur = null; const pg = c.pg;
     if (c.held) { this.drawInk(pg); return; } // a finger tap or rest that never moved: no ink
+    if (c.mode) { this.lassoUp(c); return; }
     if (T.tool === 'er') { if (c.removed.length) this.commit({pg: pg.i, added: [], removed: c.removed}); return; }
     const s = c.s; if (!s.p.length) return;
     const list = this.ink[pg.i] || (this.ink[pg.i] = []);
@@ -574,8 +652,47 @@ class DocView {
     }
     list.push(s); this.drawInk(pg); this.commit({pg: pg.i, added: [s], removed: []});
   }
+  frac(e) { const r = this.cur.r; return [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height]; }
+  lassoDown(e) {
+    const c = this.cur, [x, y] = this.frac(e), sel = this.sel;
+    if (sel && sel.pg === c.pg) {
+      const W = c.r.width, H = c.r.height, b = unionBounds(sel.items, W, H), pad = 10;
+      if (x * W >= b.x0 - pad && x * W <= b.x1 + pad && y * H >= b.y0 - pad && y * H <= b.y1 + pad) { c.mode = 'drag'; c.x0 = x; c.y0 = y; c.dx = 0; c.dy = 0; return; }
+    }
+    this.clearSel(); c.mode = 'lasso'; c.poly = [x, y];
+  }
+  lassoMove(e) {
+    const c = this.cur, [x, y] = this.frac(e);
+    if (c.mode === 'lasso') c.poly.push(+x.toFixed(4), +y.toFixed(4)); else { c.dx = x - c.x0; c.dy = y - c.y0; }
+    if (!c.raf) c.raf = requestAnimationFrame(() => { c.raf = 0; this.drawInk(c.pg); });
+  }
+  lassoUp(c) {
+    const pg = c.pg;
+    if (c.mode === 'lasso') {
+      const items = c.poly.length >= 6 ? lassoPick(this.ink[pg.i] || [], c.poly, c.r.width, c.r.height) : [];
+      this.sel = items.length ? {pg, items} : null;
+    } else if (c.dx || c.dy) {
+      const copies = this.sel.items.map(s => moved(s, c.dx, c.dy));
+      this.replace(pg, this.sel.items, copies); this.sel.items = copies;
+    }
+    this.drawInk(pg); this.selChanged();
+  }
+  /** One undoable change: swap items on a page. */
+  replace(pg, removed, added) {
+    this.ink[pg.i] = (this.ink[pg.i] || []).filter(s => !removed.includes(s)).concat(added);
+    this.commit({pg: pg.i, added, removed});
+  }
+  selDelete() { const sel = this.sel; if (!sel) return; this.replace(sel.pg, sel.items, []); this.clearSel(); }
+  selColor(color) {
+    const sel = this.sel; if (!sel) return;
+    const copies = sel.items.map(s => s.t === 'h' ? s : {...s, c: color});
+    this.replace(sel.pg, sel.items, copies); sel.items = copies; this.drawInk(sel.pg); this.selChanged();
+  }
+  clearSel() { const sel = this.sel; this.sel = null; if (sel) this.drawInk(sel.pg); this.selChanged(); }
+  selChanged() { if (this.hooks.sel) this.hooks.sel(this.sel); }
   commit(a) { if (this.hooks.action) this.hooks.action(a); }
   apply(a, undo) {
+    if (this.sel) this.clearSel();
     const list = this.ink[a.pg] || (this.ink[a.pg] = []);
     const add = undo ? a.removed : a.added, rem = undo ? a.added : a.removed;
     this.ink[a.pg] = list.filter(s => !rem.includes(s)).concat(add);
@@ -620,9 +737,16 @@ function buildToolbar() {
 }
 $('#tb').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.tool) { T.tool = b.dataset.tool; buildToolbar(); }
+  if (b.dataset.tool) { T.tool = b.dataset.tool; if (T.tool !== 'lasso' && view) view.clearSel(); buildToolbar(); }
   if (b.dataset.color) { T.color = b.dataset.color; if (T.tool !== 'pen') T.tool = 'pen'; buildToolbar(); }
   if (b.dataset.size) { T.size = +b.dataset.size; if (T.tool === 'er') T.tool = 'pen'; buildToolbar(); }
+});
+$('#selcolors').innerHTML = COLORS.map((c, i) => '<button data-sel="color" data-c="' + c + '" aria-label="Recolour ' + (i + 1) + '"><span class="sw" style="background:' + c + '"></span></button>').join('');
+$('#selbar').addEventListener('click', e => {
+  const b = e.target.closest('[data-sel]'); if (!b || !view) return;
+  if (b.dataset.sel === 'delete') view.selDelete();
+  if (b.dataset.sel === 'color') view.selColor(b.dataset.c);
+  if (b.dataset.sel === 'done') view.clearSel();
 });
 function updUndo() { $('#undo').disabled = !undoS.length; $('#redo').disabled = !redoS.length; }
 function markDirty(pg) {
@@ -644,6 +768,7 @@ $('#redo').onclick = () => { const a = redoS.pop(); if (!a) return; view.apply(a
 document.addEventListener('keydown', e => {
   if (!view || $('#viewer').hidden) return;
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') { e.preventDefault(); (e.shiftKey ? $('#redo') : $('#undo')).click(); }
+  if ((e.key === 'Delete' || e.key === 'Backspace') && view.sel && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); view.selDelete(); }
 });
 $('#zin').onclick = () => view && view.setZoom(view.zoom * 1.25);
 $('#zout').onclick = () => view && view.setZoom(view.zoom / 1.25);
@@ -665,12 +790,17 @@ async function openPaper(id) {
     buildToolbar();
     view = new DocView($('#pane'), paper, pdf, {edit: true, ink, hooks: {
       action: a => { undoS.push(a); redoS = []; updUndo(); markDirty(a.pg); },
-      zoom: z => { $('#zlab').textContent = Math.round(z * 100) + '%'; }
+      zoom: z => { $('#zlab').textContent = Math.round(z * 100) + '%'; },
+      sel: sel => {
+        $('#selbar').hidden = !sel;
+        if (sel) $('#selcount').textContent = sel.items.length + (sel.items.length === 1 ? ' item' : ' items');
+      }
     }});
     await view.init(); $('#pane').scrollTop = 0;
   } catch (e) { toast('Couldn’t open that paper'); closeViewer(); }
 }
 async function closeViewer() {
+  $('#selbar').hidden = true;
   await flush(); if (view) view.destroy(); view = null; closeSide(); paper = null;
   $('#viewer').hidden = true; $('#lib').hidden = false; loadLib();
 }
@@ -808,7 +938,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') { const s = 
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 loadLib();
-window.__pp = {get view() { return view; }, S, T, scratchTargets, budget: PIXEL_BUDGET};
+window.__pp = {get view() { return view; }, S, T, scratchTargets, lassoPick, budget: PIXEL_BUDGET};
 }
 </script>
 </body>
