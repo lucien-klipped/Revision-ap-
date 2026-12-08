@@ -5,9 +5,11 @@ const FIX = name => path.join(__dirname, 'fixtures', name);
 const QP = 'AQA-84631H-QP-JUN24.pdf', INS = 'AQA-84631H-INS-JUN24.pdf', MS = 'AQA-84631H-MS-JUN24.pdf';
 const GERMAN = 'Edexcel-German-1GN1-2H-que-20260520.pdf', LONG = 'Physics-long-40-pages.pdf';
 
-async function start(page) {
+async function start(page, {hint = false} = {}) {
   await page.goto('/');
   await expect(page.locator('#count')).not.toHaveText('Loading your papers…');
+  // the first-run hint is tested on its own; elsewhere mark it as seen so it never covers the page
+  await page.evaluate(hint => { if (hint) localStorage.removeItem('pp-hint'); else localStorage.setItem('pp-hint', '1'); }, hint);
 }
 
 /** Imports PDFs through the real file input and waits for every card. */

@@ -63,7 +63,7 @@ h1{font-size:clamp(32px,5vw,46px);line-height:1.05;letter-spacing:-.02em;margin:
 .empty{border:2px dashed var(--line);border-radius:14px;padding:48px 20px;text-align:center;color:var(--muted)}
 .empty b{display:block;color:var(--ink);font-size:20px;margin-bottom:6px}
 .viewer{position:fixed;inset:0;display:flex;flex-direction:column;background:var(--desk)}
-.tb{display:flex;align-items:center;gap:4px;padding:calc(env(safe-area-inset-top,0px) + 6px) max(8px,env(safe-area-inset-right,0px)) 6px max(8px,env(safe-area-inset-left,0px));background:var(--bar);color:#fff;overflow-x:auto;scrollbar-width:none;flex:none}
+.tb{display:flex;align-items:center;flex-wrap:wrap;row-gap:2px;gap:4px;padding:calc(env(safe-area-inset-top,0px) + 6px) max(8px,env(safe-area-inset-right,0px)) 6px max(8px,env(safe-area-inset-left,0px));background:var(--bar);color:#fff;overflow-x:auto;scrollbar-width:none;flex:none}
 .tb::-webkit-scrollbar{display:none}
 .tb button{flex:none;min-width:40px;height:40px;border:0;border-radius:8px;background:transparent;color:#fff;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 8px;font-size:14px;font-weight:600}
 .tb button[aria-pressed=true]{background:#3d4450}
@@ -86,6 +86,14 @@ button[aria-pressed=true] .sw{border-color:#fff}
 .page canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 .page .ink{touch-action:pan-x pan-y}
 .pnum{position:absolute;left:0;top:-19px;font-size:12px;color:#9aa1ab}
+.page.flagged::after{content:"";position:absolute;right:16px;top:-4px;width:22px;height:26px;background:var(--red);clip-path:polygon(0 0,100% 0,72% 50%,100% 100%,0 100%);box-shadow:0 2px 6px rgba(0,0,0,.3)}
+.page.flagged .pnum::after{content:" · flagged";color:#f87171}
+#flagBtn[aria-pressed=true]{color:#f87171}
+.hint{position:fixed;left:50%;top:calc(env(safe-area-inset-top,0px) + 64px);transform:translateX(-50%);background:#fff;color:#14161a;border-radius:12px;padding:12px 16px;z-index:30;box-shadow:0 12px 30px rgba(0,0,0,.35);font-size:15px;font-weight:600;max-width:calc(100vw - 32px);text-align:center;cursor:pointer}
+.hint small{display:block;font-weight:400;color:#5d626b;margin-top:2px}
+.seg{display:flex;gap:6px;flex-wrap:wrap;margin:6px 0 4px}
+.seg button{border:1px solid var(--line);background:var(--bg);border-radius:10px;padding:8px 14px;min-height:40px;cursor:pointer;font-weight:600}
+.seg button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .side{flex:0 0 46%;border-left:2px solid #111;display:flex;flex-direction:column;background:var(--desk)}
 .sidehd{display:flex;align-items:center;gap:8px;padding:6px 10px;background:#1d2127;color:#fff;font-size:14px;font-weight:600}
 .sidehd span{flex:1;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -107,10 +115,11 @@ button[aria-pressed=true] .sw{border-color:#fff}
 .meter{height:8px;background:var(--line);border-radius:4px;overflow:hidden;margin:12px 0}
 .meter i{display:block;height:100%;background:var(--red);width:0}
 .presets{display:flex;gap:8px;flex-wrap:wrap}
+body:has(#selbar:not([hidden])) .toast{bottom:calc(env(safe-area-inset-bottom,0px) + 84px)}
 .selbar{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 18px);transform:translateX(-50%);display:flex;align-items:center;gap:6px;padding:6px 8px;background:var(--bar);color:#fff;border-radius:12px;z-index:20;box-shadow:0 8px 24px rgba(0,0,0,.45);font-size:14px;font-weight:600;max-width:calc(100vw - 24px)}
 .selbar button{min-width:40px;height:40px;border:0;border-radius:8px;background:#3d4450;color:#fff;cursor:pointer;padding:0 12px;font:inherit;display:inline-flex;align-items:center;justify-content:center}
 .selbar span#selcount{padding:0 6px;white-space:nowrap}
-.toast{position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 20px);transform:translateX(-50%);background:#14161a;color:#fff;padding:10px 16px;border-radius:10px;z-index:60;font-size:14px;max-width:90vw;box-shadow:0 8px 20px rgba(0,0,0,.3)}
+.toast{pointer-events:none;position:fixed;left:50%;bottom:calc(env(safe-area-inset-bottom,0px) + 20px);transform:translateX(-50%);background:#14161a;color:#fff;padding:10px 16px;border-radius:10px;z-index:60;font-size:14px;max-width:90vw;box-shadow:0 8px 20px rgba(0,0,0,.3)}
 </style>
 </head>
 <body>
@@ -153,6 +162,9 @@ button[aria-pressed=true] .sw{border-color:#fff}
     <button id="zout" aria-label="Zoom out">−</button>
     <button id="zlab" class="zl" aria-label="Fit width">100%</button>
     <button id="zin" aria-label="Zoom in">+</button>
+    <span class="sep"></span>
+    <button id="pageBtn" class="zl" aria-label="Go to page">1/1</button>
+    <button id="flagBtn" aria-label="Flag this page to come back to" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M5 21V4"/><path d="M5 4h11l-2 4 2 4H5"/></svg></button>
     <span class="sep"></span>
     <button id="addPage" aria-label="Add blank page"><svg viewBox="0 0 24 24"><path d="M14 3H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"/><path d="M14 3v6h6"/><path d="M12 12v6M9 15h6"/></svg></button>
     <button id="split" aria-label="Open insert or mark scheme beside"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg></button>
@@ -227,13 +239,14 @@ async function inkFor(id) {
 }
 
 /* ---------- settings ---------- */
-const S = {finger: false, scratch: true};
+const S = {finger: false, scratch: true, erSize: 1, erMode: 'stroke'}; // eraser: size 0-2, 'stroke' or 'pixel'
 try { Object.assign(S, JSON.parse(localStorage.getItem('pp-settings') || '{}')); } catch (e) {}
 const saveS = () => { try { localStorage.setItem('pp-settings', JSON.stringify(S)); } catch (e) {} };
 
 /* ---------- small UI helpers ---------- */
 function toast(msg, ms = 2600) {
-  const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg; document.body.appendChild(t);
+  document.querySelectorAll('.toast').forEach(x => x.remove());
+  const t = document.createElement('div'); t.className = 'toast'; t.setAttribute('role', 'status'); t.textContent = msg; document.body.appendChild(t);
   setTimeout(() => t.remove(), ms);
 }
 function modal(html) {
@@ -259,8 +272,15 @@ function ask({title, text = '', fields = [], ok = 'OK', danger = false}) {
 
 /* ---------- library ---------- */
 const SUBJECTS = ['Physics','Chemistry','Biology','Combined Science','History','English','German','French','Spanish','Geography','Maths','Computer Science','RE'];
+// GCSE specification codes in file names (AQA 4 digits, Edexcel 1xx0/1xx1)
+const CODES = [[/(8461)/, 'Biology'], [/(8462)/, 'Chemistry'], [/(8463)/, 'Physics'], [/(846[45])/, 'Combined Science'], [/(8300)/, 'Maths'],
+  [/(870[02])/, 'English'], [/(8145)/, 'History'], [/(8035)/, 'Geography'], [/(852[05])/, 'Computer Science'], [/(865[28])/, 'French'],
+  [/(866[28])/, 'German'], [/(869[28])/, 'Spanish'], [/(806[2-3])/, 'RE'],
+  [/\b1ma1/, 'Maths'], [/\b1gn[01]/, 'German'], [/\b1fr[01]/, 'French'], [/\b1sp[01]/, 'Spanish'], [/\b1hi0/, 'History'], [/\b1g[ab]0/, 'Geography'],
+  [/\b1cp2/, 'Computer Science'], [/\b1bi0/, 'Biology'], [/\b1ch0/, 'Chemistry'], [/\b1ph0/, 'Physics'], [/\b1sc0/, 'Combined Science'], [/\b1e[nt]0/, 'English'], [/\b1r[ab]0/, 'RE']];
 const guessSubject = n => {
   const k = n.toLowerCase();
+  for (const [re, sub] of CODES) if (re.test(k)) return sub;
   const map = [['phys','Physics'],['chem','Chemistry'],['biol','Biology'],['hist','History'],['english','English'],['german','German'],['french','French'],['spanish','Spanish'],['geog','Geography'],['math','Maths'],['comput','Computer Science']];
   for (const [a, b] of map) if (k.includes(a)) return b;
   return 'Unsorted';
@@ -601,6 +621,7 @@ function scratchTargets(list, s, rw, rh, dur) {
 }
 
 /* ---------- a scrollable, zoomable PDF with an ink layer per page ---------- */
+const ERASER_R = [7, 13, 24]; // CSS px
 const CANVAS_MAX = 8e6, PIXEL_BUDGET = 40e6; // pixels per canvas; pixels across all painted canvases
 class DocView {
   constructor(host, paper, pdf, opts) {
@@ -620,7 +641,7 @@ class DocView {
     this.layout(); this.bindGestures(); if (this.edit) this.bindInkHost();
     // Pages released by the memory budget don't get a new IntersectionObserver callback while they stay
     // inside its margin, so repaint any page that is on screen but unpainted as the user scrolls.
-    this.onScroll = () => { if (this.st) return; this.st = requestAnimationFrame(() => { this.st = 0; this.ensureVisible(); }); };
+    this.onScroll = () => { if (this.st) return; this.st = requestAnimationFrame(() => { this.st = 0; this.ensureVisible(); if (this.hooks.page) this.hooks.page(this.currentPage()); }); };
     this.host.addEventListener('scroll', this.onScroll, {passive: true});
     // The observer can report the first pages before they have a size (Safari), and won't report them
     // again once laid out, so paint whatever is on screen now.
@@ -649,6 +670,25 @@ class DocView {
     clearTimeout(this.rt); this.rt = setTimeout(() => this.rerender(), live ? 250 : 0);
   }
   rerender() { for (const pg of this.pages) if (pg.vis) this.schedule(pg); }
+  /** Index of the page under the middle of the screen. */
+  currentPage() {
+    const r = this.host.getBoundingClientRect(), mid = r.top + r.height * 0.4;
+    let best = 0, bd = Infinity;
+    this.pages.forEach((pg, i) => { const b = pg.el.getBoundingClientRect(); const d = mid < b.top ? b.top - mid : mid > b.bottom ? mid - b.bottom : 0; if (d < bd) { bd = d; best = i; } });
+    return best;
+  }
+  /** Where the reader is: page, how far down it, and zoom (restored when the paper reopens). */
+  place() {
+    const i = this.currentPage(), pg = this.pages[i]; if (!pg) return null;
+    const r = this.host.getBoundingClientRect(), b = pg.el.getBoundingClientRect();
+    return {zoom: +this.zoom.toFixed(3), page: i, frac: +((r.top - b.top) / b.height).toFixed(4), left: Math.round(this.host.scrollLeft)};
+  }
+  goTo(i, frac = 0, smooth = false) {
+    const pg = this.pages[i]; if (!pg) return;
+    const top = pg.el.offsetTop + pg.el.offsetHeight * frac - (frac ? 0 : 18);
+    this.host.scrollTo({top, behavior: smooth ? 'smooth' : 'auto'});
+  }
+  setFlags(flags) { this.pages.forEach((pg, i) => pg.el.classList.toggle('flagged', (flags || []).includes(i))); }
   ensureVisible() {
     const r = this.host.getBoundingClientRect();
     for (const pg of this.pages) {
@@ -726,8 +766,10 @@ class DocView {
   bindInkHost() {
     const h = this.host;
     h.addEventListener('pointermove', e => this.move(e));
-    h.addEventListener('pointerup', e => this.up(e));
-    h.addEventListener('pointercancel', e => this.up(e));
+    // Ends are taken on the window: a lift over anything (a toast, the toolbar, another pane) must still
+    // finish the stroke, or the next stroke would be blocked.
+    this.onUp = e => this.up(e);
+    window.addEventListener('pointerup', this.onUp); window.addEventListener('pointercancel', this.onUp);
   }
   canDraw(e) {
     if (!this.edit || this.pinch) return false;
@@ -743,7 +785,7 @@ class DocView {
     this.cur = {pg, r: pg.inkc.getBoundingClientRect(), id: e.pointerId, t0: performance.now(), type: e.pointerType};
     if (T.tool === 'lasso') { this.lassoDown(e); return; }
     if (T.tool === 'text') { this.textDown(e); return; }
-    if (T.tool === 'er') { this.cur.removed = []; this.erase(e); return; }
+    if (T.tool === 'er') { this.cur.removed = []; this.cur.added = []; this.erase(e); return; }
     this.cur.s = {t: T.tool === 'hl' ? 'h' : 'p', c: T.tool === 'hl' ? HL : T.color, w: T.tool === 'hl' ? 0.014 : SIZES[T.size], p: []};
     this.cur.drawn = 1; this.addPts(e);
     if (e.pointerType === 'touch') { this.cur.x0 = e.clientX; this.cur.y0 = e.clientY; this.cur.held = true; return; }
@@ -779,21 +821,41 @@ class DocView {
   }
   erase(e) {
     const c = this.cur, pg = c.pg, list = this.ink[pg.i] || []; if (!list.length) return;
-    const x = e.clientX - c.r.left, y = e.clientY - c.r.top, R = 12;
+    const x = e.clientX - c.r.left, y = e.clientY - c.r.top, R = ERASER_R[S.erSize] || 12;
+    if (S.erMode === 'pixel') { this.erasePart(x, y, R); return; }
     const keep = [];
     for (const s of list) {
-      if (!s.p) { const b = itemBounds(s, c.r.width, c.r.height); if (x >= b.x0 - R && x <= b.x1 + R && y >= b.y0 - R && y <= b.y1 + R) c.removed.push(s); else keep.push(s); continue; }
+      if (!s.p) { const b = itemBounds(s, c.r.width, c.r.height); if (x >= b.x0 - R && x <= b.x1 + R && y >= b.y0 - R && y <= b.y1 + R) this.gone(s); else keep.push(s); continue; }
       const a = s.p, n = a.length / 3, wpx = s.w * c.r.width / 2; let hit = false;
       for (let i = 0; i < n && !hit; i++) if (Math.hypot(a[i * 3] * c.r.width - x, a[i * 3 + 1] * c.r.height - y) <= R + wpx) hit = true;
-      if (hit) c.removed.push(s); else keep.push(s);
+      if (hit) this.gone(s); else keep.push(s);
     }
     if (keep.length !== list.length) { this.ink[pg.i] = keep; this.drawInk(pg); }
+  }
+  /** Record a removal in this gesture; a piece made earlier in the same gesture just disappears. */
+  gone(s) { const c = this.cur, k = c.added.indexOf(s); if (k >= 0) c.added.splice(k, 1); else c.removed.push(s); }
+  /* pixel eraser: cut the points under the eraser out of strokes, keeping the pieces either side */
+  erasePart(x, y, R) {
+    const c = this.cur, pg = c.pg, W = c.r.width, H = c.r.height, out = []; let changed = false;
+    for (const s of this.ink[pg.i] || []) {
+      if (!s.p) { const b = itemBounds(s, W, H); if (x >= b.x0 - R && x <= b.x1 + R && y >= b.y0 - R && y <= b.y1 + R) { this.gone(s); changed = true; } else out.push(s); continue; }
+      const a = s.p, n = a.length / 3, rr = R + s.w * W / 2; let pieces = [], cur = [], cut = false;
+      for (let i = 0; i < n; i++) {
+        if (Math.hypot(a[i * 3] * W - x, a[i * 3 + 1] * H - y) <= rr) { cut = true; if (cur.length) { pieces.push(cur); cur = []; } }
+        else cur.push(a[i * 3], a[i * 3 + 1], a[i * 3 + 2]);
+      }
+      if (cur.length) pieces.push(cur);
+      if (!cut) { out.push(s); continue; }
+      changed = true; this.gone(s);
+      for (const p of pieces) if (p.length >= 6) { const piece = {...s, p}; c.added.push(piece); out.push(piece); }
+    }
+    if (changed) { this.ink[pg.i] = out; this.drawInk(pg); }
   }
   up(e) {
     const c = this.cur; if (!c || c.id !== e.pointerId) return; this.cur = null; const pg = c.pg;
     if (c.held) { this.drawInk(pg); return; } // a finger tap or rest that never moved: no ink
     if (c.mode) { this.lassoUp(c); return; }
-    if (T.tool === 'er') { if (c.removed.length) this.commit({pg: pg.i, added: [], removed: c.removed}); return; }
+    if (T.tool === 'er') { if (c.removed.length || c.added.length) this.commit({pg: pg.i, added: c.added, removed: c.removed}); return; }
     const s = c.s; if (!s.p.length) return;
     const list = this.ink[pg.i] || (this.ink[pg.i] = []);
     if (s.t === 'p' && S.scratch) {
@@ -896,7 +958,7 @@ class DocView {
     h.addEventListener('touchend', e => { if (this.pinch && e.touches.length < 2) { this.pinch = null; this.rerender(); } });
     h.addEventListener('wheel', e => { if (e.ctrlKey) { e.preventDefault(); this.setZoom(this.zoom * Math.exp(-e.deltaY / 200), e.clientX, e.clientY, true); } }, {passive: false});
   }
-  destroy() { this.dead = true; this.io.disconnect(); window.removeEventListener('resize', this.onResize); for (const pg of this.pages) this.release(pg); this.pdf.destroy(); this.host.innerHTML = ''; }
+  destroy() { this.dead = true; this.io.disconnect(); window.removeEventListener('resize', this.onResize); if (this.onUp) { window.removeEventListener('pointerup', this.onUp); window.removeEventListener('pointercancel', this.onUp); } for (const pg of this.pages) this.release(pg); this.pdf.destroy(); this.host.innerHTML = ''; }
 }
 document.addEventListener('gesturestart', e => e.preventDefault());
 
@@ -911,7 +973,10 @@ function buildToolbar() {
 }
 $('#tb').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
-  if (b.dataset.tool) { T.tool = b.dataset.tool; if (T.tool !== 'lasso' && view && view.sel) view.clearSel(); buildToolbar(); }
+  if (b.dataset.tool) {
+    if (b.dataset.tool === 'er' && T.tool === 'er') { eraserOptions(); return; }
+    T.tool = b.dataset.tool; if (T.tool !== 'lasso' && view && view.sel) view.clearSel(); buildToolbar();
+  }
   if (b.dataset.color) { T.color = b.dataset.color; if (T.tool !== 'pen') T.tool = 'pen'; buildToolbar(); }
   if (b.dataset.size) { T.size = +b.dataset.size; if (T.tool === 'er') T.tool = 'pen'; buildToolbar(); }
 });
@@ -928,6 +993,7 @@ function markDirty(pg) {
 }
 async function flush() {
   clearTimeout(saveT); if (!view || !paper) return;
+  const pl = view.place(); if (pl) paper.view = pl;
   const ids = [...dirty]; dirty.clear();
   try {
     for (const i of ids) { const list = view.ink[i] || []; if (list.length) await idb.put('ink', list, paper.id + ':' + i); else await idb.del('ink', paper.id + ':' + i); }
@@ -965,12 +1031,17 @@ async function openPaper(id) {
     view = new DocView($('#pane'), paper, pdf, {edit: true, ink, hooks: {
       action: a => { undoS.push(a); redoS = []; updUndo(); markDirty(a.pg); },
       zoom: z => { $('#zlab').textContent = Math.round(z * 100) + '%'; },
+      page: i => updPage(i),
       sel: sel => {
         $('#selbar').hidden = !sel || !!sel.quiet;
         if (sel) $('#selcount').textContent = sel.items.length + (sel.items.length === 1 ? ' item' : ' items');
       }
     }});
-    await view.init(); $('#pane').scrollTop = 0;
+    await view.init(); view.setFlags(paper.flags);
+    const v = paper.view;
+    if (v && v.page < view.pages.length) { view.setZoom(v.zoom || 1); view.goTo(v.page, v.frac || 0); $('#pane').scrollLeft = v.left || 0; }
+    else $('#pane').scrollTop = 0;
+    updPage(view.currentPage()); firstRunHint();
   } catch (e) { toast('Couldn’t open that paper'); closeViewer(); }
 }
 async function closeViewer() {
@@ -980,9 +1051,55 @@ async function closeViewer() {
 }
 $('#back').onclick = closeViewer;
 
+function updPage(i) {
+  if (!view) return; curPage = i;
+  $('#pageBtn').textContent = (i + 1) + '/' + view.pages.length;
+  $('#flagBtn').setAttribute('aria-pressed', String((paper.flags || []).includes(i)));
+}
+let curPage = 0, placeT = 0;
+// remember the place a little after scrolling stops
+$('#pane').addEventListener('scroll', () => { clearTimeout(placeT); placeT = setTimeout(() => { if (view && paper) { const pl = view.place(); if (pl) { paper.view = pl; idb.put('papers', paper).catch(() => {}); } } }, 800); }, {passive: true});
+$('#flagBtn').onclick = async () => {
+  if (!view) return; const f = new Set(paper.flags || []);
+  if (f.has(curPage)) f.delete(curPage); else f.add(curPage);
+  paper.flags = [...f].sort((a, b) => a - b); view.setFlags(paper.flags); updPage(curPage); await idb.put('papers', paper);
+  toast(f.has(curPage) ? 'Page ' + (curPage + 1) + ' flagged' : 'Flag removed');
+};
+$('#pageBtn').onclick = () => {
+  if (!view) return; const n = view.pages.length, flags = paper.flags || [];
+  const m = modal('<h2>Go to page</h2><label for="gp">Page (1–' + n + ')</label><input id="gp" type="number" inputmode="numeric" min="1" max="' + n + '" value="' + (curPage + 1) + '">' +
+    (flags.length ? '<p style="margin-top:14px">Flagged to come back to</p><div class="list">' + flags.filter(i => i < n).map(i => '<button data-p="' + i + '">Page ' + (i + 1) + '</button>').join('') + '</div>' : '<p style="margin-top:12px">Tip: flag a page with the flag button to come back to it.</p>') +
+    '<div class="row"><button class="btn" data-x>Cancel</button><button class="btn primary" data-go>Go</button></div>');
+  const go = i => { m.close(); view.goTo(Math.max(0, Math.min(n - 1, i)), 0, true); };
+  m.el.addEventListener('click', e => {
+    if (e.target.closest('[data-x]')) m.close();
+    if (e.target.closest('[data-go]')) go((+m.el.querySelector('#gp').value || 1) - 1);
+    const b = e.target.closest('[data-p]'); if (b) go(+b.dataset.p);
+  });
+  m.el.querySelector('#gp').addEventListener('keydown', e => { if (e.key === 'Enter') go((+e.target.value || 1) - 1); });
+};
+function firstRunHint() {
+  try { if (localStorage.getItem('pp-hint')) return; localStorage.setItem('pp-hint', '1'); } catch (e) { return; }
+  const h = document.createElement('div'); h.className = 'hint'; h.setAttribute('role', 'status');
+  h.innerHTML = 'Pencil writes · finger scrolls · scribble to erase<small>Pinch to zoom. Tap the eraser again for its size. Tap to dismiss.</small>';
+  document.body.appendChild(h); const bye = () => h.remove(); h.onclick = bye; setTimeout(bye, 7000);
+}
+function eraserOptions() {
+  const sizes = ['Small', 'Medium', 'Large'];
+  const m = modal('<h2>Eraser</h2><label>Size</label><div class="seg">' + sizes.map((l, i) => '<button data-es="' + i + '" aria-pressed="' + (S.erSize === i) + '">' + l + '</button>').join('') + '</div>' +
+    '<label>Erases</label><div class="seg"><button data-em="stroke" aria-pressed="' + (S.erMode === 'stroke') + '">Whole strokes</button><button data-em="pixel" aria-pressed="' + (S.erMode === 'pixel') + '">Just what it touches</button></div>' +
+    '<div class="row"><button class="btn primary" data-x>Done</button></div>');
+  m.el.addEventListener('click', e => {
+    const s = e.target.closest('[data-es]'), md = e.target.closest('[data-em]');
+    if (s) { S.erSize = +s.dataset.es; saveS(); m.el.querySelectorAll('[data-es]').forEach(b => b.setAttribute('aria-pressed', String(b === s))); }
+    if (md) { S.erMode = md.dataset.em; saveS(); m.el.querySelectorAll('[data-em]').forEach(b => b.setAttribute('aria-pressed', String(b === md))); }
+    if (e.target.closest('[data-x]')) m.close();
+  });
+}
+
 $('#addPage').onclick = async () => {
   if (!view) return; paper.blank = (paper.blank || 0) + 1; await idb.put('papers', paper);
-  const pg = view.addPage({i: view.pages.length, w: 595, h: 842, blank: true}); view.layout();
+  const pg = view.addPage({i: view.pages.length, w: 595, h: 842, blank: true}); view.layout(); updPage(curPage);
   pg.el.scrollIntoView({behavior: 'smooth', block: 'start'}); toast('Blank page added at the end');
 };
 
@@ -1064,9 +1181,11 @@ $('#finish').onclick = async () => {
     const t = pg.txt, hasQ = /\[\s*\d+\s*marks?\s*\]|Total for Question|\(\s*\d+\s*marks?\s*\)/i.test(t);
     if (hasQ || (pg.i > 0 && t.trim().length < 20)) missing.push(pg.i);
   }
+  const fl = (paper.flags || []).filter(i => i < view.pages.length);
+  const flagged = fl.length ? '<p style="margin-top:14px">You flagged ' + (fl.length === 1 ? 'a page' : fl.length + ' pages') + ' to come back to</p><div class="list">' + fl.map(i => '<button data-p="' + i + '">Flagged: page ' + (i + 1) + '</button>').join('') + '</div>' : '';
   const m = modal(missing.length
-    ? '<h2>' + missing.length + (missing.length === 1 ? ' page has' : ' pages have') + ' no answers</h2><p>These pages have questions with marks but nothing written on them. Check you haven’t missed a question — the paper only ends at “END OF QUESTIONS”.</p><div class="list">' + missing.map(i => '<button data-p="' + i + '">Go to page ' + (i + 1) + '</button>').join('') + '</div><div class="row"><button class="btn" data-x>Close</button></div>'
-    : '<h2>Every question page has an answer</h2><p>Nice. Export the paper to send it for marking.</p><div class="row"><button class="btn" data-x>Close</button><button class="btn primary" data-exp>Export PDF</button></div>');
+    ? '<h2>' + missing.length + (missing.length === 1 ? ' page has' : ' pages have') + ' no answers</h2><p>These pages have questions with marks but nothing written on them. Check you haven’t missed a question — the paper only ends at “END OF QUESTIONS”.</p><div class="list">' + missing.map(i => '<button data-p="' + i + '">Go to page ' + (i + 1) + '</button>').join('') + '</div>' + flagged + '<div class="row"><button class="btn" data-x>Close</button></div>'
+    : '<h2>Every question page has an answer</h2><p>Nice. Export the paper to send it for marking.</p>' + flagged + '<div class="row"><button class="btn" data-x>Close</button><button class="btn primary" data-exp>Export PDF</button></div>');
   m.el.addEventListener('click', e => {
     if (e.target.closest('[data-x]')) m.close();
     if (e.target.closest('[data-exp]')) { m.close(); $('#exportBtn').click(); }

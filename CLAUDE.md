@@ -18,11 +18,14 @@ The papers are mostly **AQA and Edexcel GCSE PDFs**: question papers, inserts an
 
 ```
 PaperPad/
-  index.html            all UI, CSS and JS (single file, ~700 lines)
+  index.html            all UI, CSS and JS (single file, ~1,370 lines)
   sw.js                 service worker: offline cache (stale-while-revalidate)
   manifest.webmanifest  PWA manifest (standalone)
   icon-180.png / icon-192.png / icon-512.png
   CLAUDE.md             this file
+  package.json          dev-only: Playwright test runner (the app has no runtime dependencies)
+  playwright.config.js  Chromium + iPad WebKit projects, serves the folder on :8765
+  tests/                *.spec.js, helpers.js, fixtures/ (generated test PDFs + make_fixtures.py)
 ```
 
 **Libraries (CDN, pinned):**
@@ -43,6 +46,14 @@ No build step, no framework, no package.json. Keep it that way unless a task bel
 | Exam timer with 10-minute warning; Finish check lists pages with "[n marks]" text and no ink | ✅ |
 | Export: each page rendered to a 1240 px JPEG with ink on top → jsPDF → share sheet / download | ✅ |
 | Extra blank lined pages appended at the end | ✅ |
+| Task 1: callouts/selection blocked, strokes stay on their page, palm guard, canvas memory budget | ✅ (synthetic pointer tests) |
+| Task 2: smoke + scribble-to-erase tests | ✅ |
+| Task 3: lasso select, move, recolour, delete (one undo step each) | ✅ |
+| Task 4: paper sets, auto-suggest on import, split view defaults to the insert | ✅ |
+| Task 5: text boxes (add, edit, drag, delete; exported) | ✅ |
+| Task 6: library backup/restore (.zip) | ✅ |
+| Task 7: page jump, flags, remembered zoom/place, eraser size + partial mode, first-run hint | ✅ |
+| Subjects from AQA/Edexcel spec codes in file names; toolbar wraps on iPad portrait | ✅ |
 
 ### NOT yet verified on a real iPad + Apple Pencil (highest priority — see §5)
 - Pencil drawing without the page scrolling (relies on `touchstart` + `touch.touchType === 'stylus'` → `preventDefault()`).
@@ -57,21 +68,28 @@ No build step, no framework, no package.json. Keep it that way unless a task bel
 
 All code is in one `<script>` block inside a `{ }` scope in `index.html`.
 
-**Storage — IndexedDB `paperpad` v1:**
+**Storage — IndexedDB `paperpad` v2** (v1 libraries upgrade in place; the app closes its connection on `versionchange`):
 | Store | Key | Value |
 |---|---|---|
-| `papers` | `id` (keyPath) | `{id, fileId, title, subject, pages, blank, inked:[pageIdx], added, opened, thumb(dataURL)}` |
+| `papers` | `id` (keyPath) | `{id, fileId, title, subject, pages, blank, inked:[pageIdx], flags:[pageIdx], view:{zoom,page,frac,left}, added, opened, thumb(dataURL)}` |
 | `files` | `fileId` | original PDF `ArrayBuffer` (shared by "Start again" copies) |
-| `ink` | `"<paperId>:<pageIdx>"` | array of strokes |
+| `ink` | `"<paperId>:<pageIdx>"` | array of items (strokes and text boxes) |
+| `sets` | `id` (keyPath) | `{id, name, paperIds:[questionPaper, insert, markScheme…], added}` |
 
-**Stroke format:** `{t:'p'|'h', c:'#hex', w:<width as fraction of page width>, p:[x,y,pressure, x,y,pressure, …]}` with x/y **normalised 0–1** to the page, so ink is resolution- and zoom-independent.
+**Item format:** strokes `{t:'p'|'h', c:'#hex', w:<width as fraction of page width>, p:[x,y,pressure, …]}`, text boxes `{t:'x', x, y, text, size:<font size as fraction of page width>, c}`. x/y are **normalised 0–1** to the page, so ink is resolution- and zoom-independent. Code that walks points must skip items without `p`.
+
+**Backup format:** a stored (uncompressed) zip with `paperpad-backup.json` (`{app:'PaperPad', version:1, papers, sets, ink:{key: items}}`) and `files/<fileId>.pdf`. Import merges and skips ids already present.
 
 **Key pieces:**
 - `class DocView` — renders one PDF into a scroll container: page DOM, lazy `paint()` queue, canvas size cap (≈12 MP per canvas for iOS limits), zoom (`setZoom` keeps the pinch point anchored), pencil input (`down/move/up/erase`), gestures (`bindGestures`). Used twice: the editable paper and the read-only side pane.
 - `penSegs()` / `hlStroke()` / `paintStrokes()` — stroke rendering (quadratic midpoint smoothing, per-segment pressure width).
 - `scratchTargets()` + `sweeps()` — scribble-to-erase detection: ≥3 direction reversals on the dominant axis, path length ≥ 3× extent, mean sweep ≥ 50% of extent, < 2.5 s, and it must cover existing ink (≥35% of a stroke's points inside the scratch box).
 - Undo/redo: actions `{pg, added:[stroke], removed:[stroke]}`; `DocView.apply(action, undo)`.
-- `window.__pp` exposes `view`, settings and `scratchTargets` for tests.
+- Lasso (`lassoDown/Move/Up`, `lassoPick`, `replace`) and text (`textDown/textUp`, `textDialog`) share the drag code; a `quiet` selection is a text box being dragged.
+- Paper sets: `roleOf(title)` (qp/ins/ms/er) and `setKey(title)` (role words removed, Edexcel dates to the year). `suggestSets` runs after import.
+- Memory: `CANVAS_MAX` (8 MP per canvas) and `PIXEL_BUDGET` (40 MP across painted canvases); `budget()` releases far off-screen pages, `ensureVisible()` repaints on scroll.
+- Stroke ends are listened for on `window`, so a lift over anything finishes the stroke.
+- `window.__pp` exposes `view`, `side`, settings and pure helpers (`scratchTargets`, `lassoPick`, `setKey`, `roleOf`, `makeZip`, `readZip`) for tests.
 
 **Rules to keep:**
 - Pages are **always rendered on white**; never invert PDF content in dark mode.
@@ -89,14 +107,15 @@ cd PaperPad
 python3 -m http.server 8765        # then open http://localhost:8765
 ```
 - Service worker only registers on **https**, so offline behaviour is tested on the deployed site.
-- Use Playwright (already a common dev tool) for smoke tests: import PDFs with `setInputFiles('#fileIn', …)`, open a card, draw with `page.mouse`, assert `__pp.view.ink[n].length`. Add these as `tests/smoke.spec.js` (see task 2).
+- Tests: `npm install` once, then `npx playwright test` (starts the server itself). 80 tests run in desktop Chromium and iPad WebKit. Pencil and palm behaviour is tested with synthetic `PointerEvent`s (`pointerType:'pen'|'touch'`), which can't prove real Apple Pencil feel.
+- Fixture PDFs are committed; regenerate with `python3 tests/fixtures/make_fixtures.py` (needs `pip install pypdf`; the AQA-style question paper is owner-password encrypted).
 - For iPad testing, deploy (below) and open on the device; use Safari Web Inspector from a Mac (Settings → Safari → Advanced → Web Inspector) for console errors.
 
 **Deploy:** GitHub Pages (Settings → Pages → Deploy from branch → `main` / root). On the iPad: open the URL in Safari → Share → **Add to Home Screen**.
 
 ---
 
-## 5. Next tasks (do in order; commit after each)
+## 5. Tasks (all seven done 8 Dec 2026; still to verify on a real iPad, see §2)
 
 ### Task 1 — iPad + Pencil hardening (most important)
 1. Verify on device (or reason carefully about Safari behaviour) that the Pencil never scrolls the page and never triggers text selection, callouts or the magnifier. Add `-webkit-touch-callout:none` on pages; keep `user-select:none`.

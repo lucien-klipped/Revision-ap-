@@ -80,3 +80,12 @@ test('40-page paper at 300% zoom stays inside the canvas memory budget while scr
   await page.evaluate(() => { const h = document.querySelector('#pane'); h.scrollTop = 0; });
   await expect.poll(() => page.evaluate(() => window.__pp.view.pages[0].sc > 0)).toBe(true);
 });
+
+test('a stroke that ends over a toast or the toolbar still finishes, and the next stroke works', async ({page}) => {
+  await page.evaluate(() => { const t = document.createElement('div'); t.className = 'toast'; t.textContent = 'covering'; t.style.cssText = 'pointer-events:auto;bottom:0;top:0;left:0;right:0;transform:none;max-width:none'; t.id = 'cover'; document.body.appendChild(t); });
+  await pointerStroke(page, 1, [[0.3, 0.3], [0.4, 0.31], [0.5, 0.3]], {type: 'pen', id: 41}); // moves/up land on the cover
+  await page.evaluate(() => document.querySelector('#cover').remove());
+  expect(await page.evaluate(() => !!window.__pp.view.cur)).toBe(false);
+  await pointerStroke(page, 1, [[0.3, 0.5], [0.4, 0.51], [0.5, 0.5]], {type: 'pen', id: 42});
+  expect(await inkCount(page, 1)).toBeGreaterThanOrEqual(1);
+});
