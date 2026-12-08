@@ -14,13 +14,11 @@ async function start(page) {
 async function importPdfs(page, names, {dismissSets = true} = {}) {
   const before = await page.locator('.card').count();
   await page.setInputFiles('#fileIn', names.map(FIX));
-  if (dismissSets) {
-    // Task 4 may offer to group the papers into a set; tests that don't care say no.
-    const no = page.locator('[data-setno]');
-    if (await no.isVisible({timeout: 4000}).catch(() => false)) await no.click();
-  }
-  await expect(page.locator('.scrim')).toHaveCount(0, {timeout: 20000});
-  await expect.poll(async () => page.locator('.card').count(), {timeout: 20000}).toBeGreaterThan(before);
+  await expect(page.locator('#ip')).toHaveCount(0, {timeout: 30000}); // the import progress sheet has closed
+  await expect.poll(async () => page.locator('.card').count(), {timeout: 20000}).not.toBe(before);
+  await page.waitForTimeout(300); // Task 4 may now offer to group the papers into a set
+  if (dismissSets && await page.locator('[data-setno]').count()) await page.locator('[data-setno]').click();
+  if (dismissSets) await expect(page.locator('.scrim')).toHaveCount(0);
 }
 
 async function openPaper(page, title) {

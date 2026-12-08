@@ -44,6 +44,16 @@ h1{font-size:clamp(32px,5vw,46px);line-height:1.05;letter-spacing:-.02em;margin:
 .card{position:relative;display:flex;flex-direction:column;gap:6px}
 .thumb{display:block;width:100%;aspect-ratio:210/297;background:#fff;border:1px solid var(--line);border-radius:6px;overflow:hidden;padding:0;cursor:pointer;box-shadow:0 6px 14px -8px rgba(0,0,0,.35)}
 .thumb img{width:100%;height:100%;object-fit:cover;object-position:top;display:block}
+.card.set .thumb{box-shadow:5px 5px 0 -1px var(--card),5px 5px 0 0 var(--line),10px 10px 0 -1px var(--card),10px 10px 0 0 var(--line),0 6px 14px -8px rgba(0,0,0,.35)}
+.card.set{margin-right:10px}
+.badge{position:absolute;left:6px;top:6px;background:rgba(20,22,26,.82);color:#fff;font-size:12px;font-weight:700;border-radius:6px;padding:2px 7px}
+.sidehd select{flex:1;min-width:0;font:inherit;font-size:14px;background:#3d4450;color:#fff;border:0;border-radius:8px;min-height:36px;padding:0 8px}
+.checks{display:flex;flex-direction:column;gap:4px;margin:8px 0;max-height:40vh;overflow:auto}
+.checks label{display:flex;gap:10px;align-items:center;font-weight:500;margin:0;padding:8px 4px;border-bottom:1px solid var(--line)}
+.checks input{width:22px;height:22px;flex:none}
+.sugg{border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin:8px 0}
+.sugg b{display:block}
+.sugg small{color:var(--muted)}
 .bar{height:4px;background:var(--line);border-radius:2px;overflow:hidden}
 .bar i{display:block;height:100%;background:var(--red)}
 .ctitle{font-weight:700;font-size:15px;line-height:1.3;overflow-wrap:anywhere}
@@ -155,7 +165,7 @@ button[aria-pressed=true] .sw{border-color:#fff}
   <div class="main">
     <div class="pane" id="pane"></div>
     <aside class="side" id="side" hidden>
-      <div class="sidehd"><span id="sidetitle"></span><button id="sideClose">Close</button></div>
+      <div class="sidehd"><span id="sidetitle"></span><select id="sidepick" aria-label="Show beside the paper" hidden></select><button id="sideClose">Close</button></div>
       <div class="pane" id="sidepane"></div>
     </aside>
   </div>
@@ -175,9 +185,16 @@ if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.clo
 let dbp;
 function db() {
   return dbp || (dbp = new Promise((res, rej) => {
-    const r = indexedDB.open('paperpad', 1);
-    r.onupgradeneeded = () => { const d = r.result; d.createObjectStore('papers', {keyPath: 'id'}); d.createObjectStore('files'); d.createObjectStore('ink'); };
-    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    const r = indexedDB.open('paperpad', 2);
+    r.onupgradeneeded = () => {
+      const d = r.result, has = n => d.objectStoreNames.contains(n);
+      if (!has('papers')) d.createObjectStore('papers', {keyPath: 'id'});
+      if (!has('files')) d.createObjectStore('files');
+      if (!has('ink')) d.createObjectStore('ink');
+      if (!has('sets')) d.createObjectStore('sets', {keyPath: 'id'}); // v2: question paper + insert + mark scheme
+    };
+    // let another tab (or a newer version of the app) upgrade the database
+    r.onsuccess = () => { const d = r.result; d.onversionchange = () => { d.close(); dbp = null; }; res(d); }; r.onerror = () => rej(r.error);
   }));
 }
 async function tx(store, mode, fn) {
@@ -244,10 +261,49 @@ const guessSubject = n => {
   for (const [a, b] of map) if (k.includes(a)) return b;
   return 'Unsorted';
 };
-let papers = [], subj = 'All', query = '';
+let papers = [], sets = [], subj = 'All', query = '';
+
+/* sets: a question paper with its insert and mark scheme. File names give the role and a shared key,
+   e.g. AQA-84631H-QP-JUN24 / -INS- / -MS-, or Edexcel 1gn0-1h-que-20240511 / -rms-20240822. */
+const ROLE_WORDS = {ms: ['ms', 'rms', 'markscheme', 'mark', 'scheme', 'answers'], ins: ['ins', 'insert', 'inserts', 'source', 'sources', 'booklet', 'resource'],
+  er: ['pef', 'er', 'examiner', 'examiners', 'report'], qp: ['qp', 'que', 'question', 'questions', 'paper']};
+const ALL_ROLE = new Set(Object.values(ROLE_WORDS).flat());
+const tokens = t => String(t).toLowerCase().replace(/\.pdf$/, '').split(/[^a-z0-9]+/).filter(Boolean);
+function roleOf(title) {
+  const k = tokens(title);
+  if (k.some(w => ['ms', 'rms', 'markscheme'].includes(w)) || (k.includes('mark') && k.includes('scheme'))) return 'ms';
+  if (k.some(w => ROLE_WORDS.ins.includes(w))) return 'ins';
+  if (k.some(w => ['pef', 'er'].includes(w)) || (k.includes('examiner') || k.includes('examiners')) && k.includes('report')) return 'er';
+  return 'qp';
+}
+const ROLE_NAME = {qp: 'Question paper', ins: 'Insert', ms: 'Mark scheme', er: 'Examiner report'};
+const ROLE_ORDER = {qp: 0, ins: 1, ms: 2, er: 3};
+function setKey(title) {
+  const k = tokens(title).filter(w => !ALL_ROLE.has(w)).map(w => /^(19|20)\d{6}$/.test(w) ? w.slice(0, 4) : w); // dates -> year
+  const key = k.join('-');
+  return /\d/.test(key) ? key : null;
+}
+const orderMembers = ids => ids.slice().sort((a, b) => { const pa = papers.find(p => p.id === a), pb = papers.find(p => p.id === b); return (ROLE_ORDER[roleOf(pa ? pa.title : '')] || 0) - (ROLE_ORDER[roleOf(pb ? pb.title : '')] || 0); });
+const setOf = id => sets.find(st => st.paperIds.includes(id));
+const membersOf = st => st.paperIds.map(id => papers.find(p => p.id === id)).filter(Boolean);
+/** Groups of 2+ ungrouped papers that look like one exam; only groups touching `fresh` ids. */
+function suggestSets(fresh) {
+  const free = papers.filter(p => !setOf(p.id)), by = new Map();
+  for (const p of free) { const k = setKey(p.title); if (k) by.set(k, [...(by.get(k) || []), p]); }
+  return [...by.values()].filter(g => g.length > 1 && g.some(p => fresh.includes(p.id)) && g.some(p => roleOf(p.title) === 'qp'))
+    .map(g => { const ids = orderMembers(g.map(p => p.id)); const qp = papers.find(p => p.id === ids[0]); return {name: tokens(qp.title).filter(w => !ALL_ROLE.has(w)).join(' ').toUpperCase() || qp.title, paperIds: ids}; });
+}
+async function saveSet(st) { await idb.put('sets', st); }
+async function newSet(name, paperIds) { const st = {id: uid(), name, paperIds: orderMembers(paperIds), added: Date.now()}; await saveSet(st); return st; }
 
 async function loadLib() {
-  try { papers = (await idb.all('papers')) || []; } catch (e) { papers = []; toast('Storage is unavailable in this browser window.'); }
+  try { papers = (await idb.all('papers')) || []; sets = (await idb.all('sets')) || []; } catch (e) { papers = []; sets = []; toast('Storage is unavailable in this browser window.'); }
+  // drop missing papers from sets; a set needs 2 papers
+  for (const st of sets.slice()) {
+    const keep = st.paperIds.filter(id => papers.some(p => p.id === id));
+    if (keep.length < 2) { sets = sets.filter(x => x !== st); idb.del('sets', st.id).catch(() => {}); }
+    else if (keep.length !== st.paperIds.length) { st.paperIds = keep; saveSet(st).catch(() => {}); }
+  }
   papers.sort((a, b) => (b.opened || b.added) - (a.opened || a.added));
   drawLib();
 }
@@ -257,18 +313,28 @@ function drawLib() {
   $('#count').textContent = papers.length ? papers.length + (papers.length === 1 ? ' paper' : ' papers') + ' · tap one to start writing' : 'No papers yet';
   $('#chips').innerHTML = ['All', ...subs].map(s => '<button class="chip" data-s="' + esc(s) + '" aria-pressed="' + (s === subj) + '">' + esc(s) + (s === 'All' ? '' : ' · ' + papers.filter(p => (p.subject || 'Unsorted') === s).length) + '</button>').join('');
   const q = query.toLowerCase();
-  const list = papers.filter(p => (subj === 'All' || (p.subject || 'Unsorted') === subj) && (!q || p.title.toLowerCase().includes(q)));
+  const recent = p => p.opened || p.added || 0;
+  const items = [
+    ...sets.map(st => { const m = membersOf(st); return {set: st, lead: m[0], members: m, time: Math.max(...m.map(recent))}; }),
+    ...papers.filter(p => !setOf(p.id)).map(p => ({lead: p, members: [p], time: recent(p)}))
+  ].sort((a, b) => b.time - a.time);
+  const list = items.filter(it => (subj === 'All' || (it.lead.subject || 'Unsorted') === subj) &&
+    (!q || (it.set && it.set.name.toLowerCase().includes(q)) || it.members.some(p => p.title.toLowerCase().includes(q))));
   if (!papers.length) {
     $('#grid').innerHTML = '<div class="empty" style="grid-column:1/-1"><b>Import your past papers</b>Tap <strong>Import PDFs</strong> and select as many as you like from Files, or drag PDFs here. Question papers, inserts and mark schemes all work.</div>';
     return;
   }
   if (!list.length) { $('#grid').innerHTML = '<div class="empty" style="grid-column:1/-1"><b>No matches</b>Try a different search or subject.</div>'; return; }
-  $('#grid').innerHTML = list.map(p => {
-    const done = (p.inked || []).length, pct = Math.min(100, Math.round(done / Math.max(1, p.pages) * 100));
-    return '<article class="card" data-id="' + esc(p.id) + '"><button class="thumb" data-open aria-label="Open ' + esc(p.title) + '">' +
-      (p.thumb ? '<img alt="" src="' + esc(p.thumb) + '">' : '') + '</button><button class="more" data-more aria-label="Options">⋯</button>' +
-      '<div class="bar"><i style="width:' + pct + '%"></i></div><div class="ctitle">' + esc(p.title) + '</div>' +
-      '<div class="cmeta">' + esc(p.subject || 'Unsorted') + ' · ' + p.pages + ' pages' + (done ? ' · ' + done + ' written on' : '') + '</div></article>';
+  $('#grid').innerHTML = list.map(it => {
+    const p = it.lead, done = (p.inked || []).length, pct = Math.min(100, Math.round(done / Math.max(1, p.pages) * 100));
+    const title = it.set ? it.set.name : p.title;
+    const meta = it.set ? esc(p.subject || 'Unsorted') + ' · ' + it.members.map(m => ROLE_NAME[roleOf(m.title)]).join(', ')
+      : esc(p.subject || 'Unsorted') + ' · ' + p.pages + ' pages' + (done ? ' · ' + done + ' written on' : '');
+    return '<article class="card' + (it.set ? ' set' : '') + '" data-id="' + esc(p.id) + '"' + (it.set ? ' data-set="' + esc(it.set.id) + '"' : '') + '><button class="thumb" data-open aria-label="Open ' + esc(title) + '">' +
+      (p.thumb ? '<img alt="" src="' + esc(p.thumb) + '">' : '') + '</button>' + (it.set ? '<span class="badge">' + it.members.length + ' papers</span>' : '') +
+      '<button class="more" data-more aria-label="Options">⋯</button>' +
+      '<div class="bar"><i style="width:' + pct + '%"></i></div><div class="ctitle">' + esc(title) + '</div>' +
+      '<div class="cmeta">' + meta + '</div></article>';
   }).join('');
 }
 $('#chips').addEventListener('click', e => { const b = e.target.closest('[data-s]'); if (b) { subj = b.dataset.s; drawLib(); } });
@@ -276,11 +342,14 @@ $('#search').addEventListener('input', e => { query = e.target.value; drawLib();
 $('#grid').addEventListener('click', e => {
   const card = e.target.closest('.card'); if (!card) return;
   const p = papers.find(x => x.id === card.dataset.id); if (!p) return;
-  if (e.target.closest('[data-more]')) cardMenu(p); else if (e.target.closest('[data-open]')) openPaper(p.id);
+  const st = card.dataset.set && sets.find(x => x.id === card.dataset.set);
+  if (e.target.closest('[data-more]')) (st ? setMenu(st) : cardMenu(p)); else if (e.target.closest('[data-open]')) openPaper(p.id);
 });
 function cardMenu(p) {
   const m = modal('<h2>' + esc(p.title) + '</h2><p>' + esc(p.subject || 'Unsorted') + ' · ' + p.pages + ' pages</p><div class="list">' +
-    '<button data-a="open">Open</button><button data-a="rename">Rename or change subject</button><button data-a="fresh">Start again (fresh copy, no writing)</button><button data-a="delete" style="color:var(--red)">Delete</button></div>' +
+    '<button data-a="open">Open</button><button data-a="rename">Rename or change subject</button><button data-a="fresh">Start again (fresh copy, no writing)</button>' +
+    '<button data-a="group">Group with its insert or mark scheme…</button>' + (sets.length ? '<button data-a="addset">Add to a set…</button>' : '') +
+    '<button data-a="delete" style="color:var(--red)">Delete</button></div>' +
     '<div class="row"><button class="btn" data-a="x">Close</button></div>');
   m.el.addEventListener('click', async e => {
     const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return; m.close();
@@ -291,18 +360,67 @@ function cardMenu(p) {
       if (r) { p.title = r[0] || p.title; p.subject = r[1] || 'Unsorted'; await idb.put('papers', p); drawLib(); }
     }
     if (a === 'fresh') {
-      const c = {...p, id: uid(), title: p.title + ' (new attempt)', inked: [], blank: 0, added: Date.now(), opened: Date.now()};
+      const c = {...p, id: uid(), title: p.title + ' (new attempt)', inked: [], blank: 0, flags: [], view: null, added: Date.now(), opened: Date.now()};
       await idb.put('papers', c); await loadLib(); toast('Fresh copy added');
+    }
+    if (a === 'group') groupDialog(p);
+    if (a === 'addset') {
+      const m2 = modal('<h2>Add to a set</h2><div class="list">' + sets.map(st => '<button data-s="' + esc(st.id) + '">' + esc(st.name) + '</button>').join('') + '</div><div class="row"><button class="btn" data-x>Cancel</button></div>');
+      m2.el.addEventListener('click', async e2 => {
+        if (e2.target.closest('[data-x]')) { m2.close(); return; }
+        const b = e2.target.closest('[data-s]'); if (!b) return; m2.close();
+        const st = sets.find(x => x.id === b.dataset.s); st.paperIds = orderMembers([...st.paperIds, p.id]); await saveSet(st); await loadLib(); toast('Added to ' + st.name);
+      });
     }
     if (a === 'delete') {
       const r = await ask({title: 'Delete this paper?', text: '“' + p.title + '” and everything written on it will be removed from this iPad. This can’t be undone.', ok: 'Delete', danger: true});
       if (!r) return;
-      await idb.del('papers', p.id); await idb.delPrefix('ink', p.id + ':');
-      papers = papers.filter(x => x.id !== p.id);
-      if (!papers.some(x => x.fileId === p.fileId)) await idb.del('files', p.fileId);
-      drawLib(); toast('Deleted');
+      await deletePaper(p); await loadLib(); toast('Deleted');
     }
   });
+}
+
+function groupDialog(p) {
+  const free = papers.filter(x => x.id !== p.id && !setOf(x.id)), key = setKey(p.title);
+  if (!free.length) { toast('Import the insert or mark scheme first'); return; }
+  const m = modal('<h2>Group into a set</h2><p>Pick the insert, mark scheme or other papers that go with “' + esc(p.title) + '”.</p>' +
+    '<label for="gname">Set name</label><input id="gname" type="text" value="' + esc(tokens(p.title).filter(w => !ALL_ROLE.has(w)).join(' ').toUpperCase() || p.title) + '">' +
+    '<div class="checks">' + free.map(x => '<label><input type="checkbox" value="' + esc(x.id) + '"' + (key && setKey(x.title) === key ? ' checked' : '') + '>' + esc(x.title) + '</label>').join('') + '</div>' +
+    '<div class="row"><button class="btn" data-x>Cancel</button><button class="btn primary" data-ok>Group</button></div>');
+  m.el.querySelector('[data-x]').onclick = m.close;
+  m.el.querySelector('[data-ok]').onclick = async () => {
+    const ids = [...m.el.querySelectorAll('.checks input:checked')].map(i => i.value);
+    if (!ids.length) { toast('Pick at least one paper to group with it'); return; }
+    m.close(); await newSet(m.el.querySelector('#gname').value.trim() || p.title, [p.id, ...ids]); await loadLib(); toast('Set created');
+  };
+}
+function setMenu(st) {
+  const ms = membersOf(st);
+  const m = modal('<h2>' + esc(st.name) + '</h2><p>' + ms.length + ' papers in this set</p><div class="list">' +
+    ms.map(p => '<button data-open="' + esc(p.id) + '">Open ' + esc(ROLE_NAME[roleOf(p.title)].toLowerCase()) + ': ' + esc(p.title) + '</button>').join('') +
+    '<button data-a="rename">Rename set</button><button data-a="fresh">Start again (fresh copy of the question paper)</button><button data-a="ungroup">Ungroup (keep the papers)</button>' +
+    '<button data-a="delete" style="color:var(--red)">Delete set and its papers</button></div><div class="row"><button class="btn" data-a="x">Close</button></div>');
+  m.el.addEventListener('click', async e => {
+    const o = e.target.closest('[data-open]'); if (o) { m.close(); openPaper(o.dataset.open); return; }
+    const a = e.target.closest('[data-a]')?.dataset.a; if (!a) return; m.close();
+    if (a === 'rename') { const r = await ask({title: 'Rename set', fields: [{label: 'Name', value: st.name}], ok: 'Save'}); if (r && r[0]) { st.name = r[0]; await saveSet(st); drawLib(); } }
+    if (a === 'fresh') {
+      const qp = ms[0], c = {...qp, id: uid(), title: qp.title + ' (new attempt)', inked: [], blank: 0, flags: [], view: null, added: Date.now(), opened: Date.now()};
+      await idb.put('papers', c); await newSet(st.name + ' (new attempt)', [c.id, ...st.paperIds.slice(1)]); await loadLib(); toast('Fresh copy added');
+    }
+    if (a === 'ungroup') { await idb.del('sets', st.id); await loadLib(); toast('Set ungrouped'); }
+    if (a === 'delete') {
+      const r = await ask({title: 'Delete this set?', text: 'All ' + ms.length + ' papers in “' + st.name + '” and everything written on them will be removed from this iPad. This can’t be undone.', ok: 'Delete', danger: true});
+      if (!r) return;
+      for (const p of ms) if (!sets.some(o => o !== st && o.paperIds.includes(p.id))) await deletePaper(p);
+      await idb.del('sets', st.id); await loadLib(); toast('Deleted');
+    }
+  });
+}
+async function deletePaper(p) {
+  await idb.del('papers', p.id); await idb.delPrefix('ink', p.id + ':');
+  papers = papers.filter(x => x.id !== p.id);
+  if (!papers.some(x => x.fileId === p.fileId)) await idb.del('files', p.fileId);
 }
 
 /* import */
@@ -325,7 +443,7 @@ async function importFiles(fileList) {
   if (!files.length) { toast('No PDFs found in that selection'); return; }
   if (!window.pdfjsLib) { toast('The PDF engine hasn’t loaded. Check your connection and reopen.'); return; }
   const m = modal('<h2>Importing papers</h2><p id="ip">0 of ' + files.length + '</p><div class="meter"><i id="im"></i></div>');
-  let ok = 0; const failed = [];
+  let ok = 0; const failed = [], fresh = [];
   for (let i = 0; i < files.length; i++) {
     const f = files[i];
     m.el.querySelector('#ip').textContent = (i + 1) + ' of ' + files.length + ': ' + f.name;
@@ -334,13 +452,22 @@ async function importFiles(fileList) {
       const pdf = await pdfjsLib.getDocument({data: new Uint8Array(buf.slice(0))}).promise;
       const thumb = await thumbOf(pdf); const fileId = uid();
       await idb.put('files', buf, fileId);
-      await idb.put('papers', {id: uid(), fileId, title: f.name.replace(/\.pdf$/i, ''), subject: guessSubject(f.name), pages: pdf.numPages, blank: 0, inked: [], added: Date.now() + i, thumb});
+      const id = uid(); fresh.push(id);
+      await idb.put('papers', {id, fileId, title: f.name.replace(/\.pdf$/i, ''), subject: guessSubject(f.name), pages: pdf.numPages, blank: 0, inked: [], added: Date.now() + i, thumb});
       pdf.destroy(); ok++;
     } catch (e) { failed.push(f.name); }
     m.el.querySelector('#im').style.width = ((i + 1) / files.length * 100) + '%';
   }
   m.close(); await loadLib();
   toast(ok + (ok === 1 ? ' paper' : ' papers') + ' imported' + (failed.length ? ' · couldn’t open: ' + failed.join(', ') : ''), failed.length ? 5000 : 2600);
+  const sugg = suggestSets(fresh);
+  if (sugg.length) {
+    const s2 = modal('<h2>Group into ' + (sugg.length === 1 ? 'a set' : sugg.length + ' sets') + '?</h2><p>These look like one exam. A set opens the question paper with its insert or mark scheme ready beside it.</p>' +
+      sugg.map(g => '<div class="sugg"><b>' + esc(g.name) + '</b><small>' + g.paperIds.map(id => esc(ROLE_NAME[roleOf(papers.find(p => p.id === id).title)])).join(' · ') + '</small></div>').join('') +
+      '<div class="row"><button class="btn" data-setno>Not now</button><button class="btn primary" data-setyes>Group</button></div>');
+    s2.el.querySelector('[data-setno]').onclick = s2.close;
+    s2.el.querySelector('[data-setyes]').onclick = async () => { s2.close(); for (const g of sugg) await newSet(g.name, g.paperIds); await loadLib(); toast(sugg.length === 1 ? 'Set created' : sugg.length + ' sets created'); };
+  }
   try { if (navigator.storage && navigator.storage.persist) navigator.storage.persist(); } catch (e) {}
 }
 
@@ -813,8 +940,29 @@ $('#addPage').onclick = async () => {
 };
 
 /* side-by-side: insert or mark scheme */
+async function openSide(p) {
+  try {
+    const pdf = await loadPdf(p.fileId); if (side) side.destroy();
+    $('#side').hidden = false; $('#sidetitle').textContent = p.title;
+    $('#split').setAttribute('aria-pressed', 'true');
+    const st = paper && setOf(paper.id), pick = $('#sidepick');
+    if (st && membersOf(st).length > 2) {
+      pick.hidden = false; $('#sidetitle').hidden = true;
+      pick.innerHTML = membersOf(st).filter(x => x.id !== paper.id).map(x => '<option value="' + esc(x.id) + '"' + (x.id === p.id ? ' selected' : '') + '>' + esc(ROLE_NAME[roleOf(x.title)]) + ': ' + esc(x.title) + '</option>').join('');
+    } else { pick.hidden = true; $('#sidetitle').hidden = false; }
+    side = new DocView($('#sidepane'), p, pdf, {edit: false}); side.paperId = p.id; await side.init();
+    if (view) { view.layout(); view.rerender(); }
+  } catch (err) { toast('Couldn’t open that file'); }
+}
+$('#sidepick').onchange = e => { const p = papers.find(x => x.id === e.target.value); if (p) openSide(p); };
 $('#split').onclick = () => {
   if (side) { closeSide(); return; }
+  const st = paper && setOf(paper.id);
+  if (st) {
+    const others = membersOf(st).filter(p => p.id !== paper.id);
+    const pick = others.find(p => roleOf(p.title) === 'ins') || others.find(p => roleOf(p.title) === 'ms') || others[0];
+    if (pick) { openSide(pick); return; }
+  }
   const others = papers.filter(p => !paper || p.id !== paper.id);
   if (!others.length) { toast('Import the insert or mark scheme first'); return; }
   const m = modal('<h2>Open beside this paper</h2><p>Pick the insert or mark scheme to read alongside.</p><div class="list">' +
@@ -822,13 +970,7 @@ $('#split').onclick = () => {
   m.el.addEventListener('click', async e => {
     if (e.target.closest('[data-x]')) { m.close(); return; }
     const b = e.target.closest('[data-id]'); if (!b) return; m.close();
-    const p = others.find(x => x.id === b.dataset.id);
-    try {
-      const pdf = await loadPdf(p.fileId); $('#side').hidden = false; $('#sidetitle').textContent = p.title;
-      $('#split').setAttribute('aria-pressed', 'true');
-      side = new DocView($('#sidepane'), p, pdf, {edit: false}); await side.init();
-      if (view) { view.layout(); view.rerender(); }
-    } catch (err) { toast('Couldn’t open that file'); }
+    openSide(others.find(x => x.id === b.dataset.id));
   });
 };
 function closeSide() {
@@ -938,7 +1080,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') { const s = 
 
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 loadLib();
-window.__pp = {get view() { return view; }, S, T, scratchTargets, lassoPick, budget: PIXEL_BUDGET};
+window.__pp = {get view() { return view; }, get side() { return side; }, S, T, scratchTargets, lassoPick, setKey, roleOf, budget: PIXEL_BUDGET};
 }
 </script>
 </body>
