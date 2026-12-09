@@ -1,6 +1,6 @@
 // Task 2: the main journey, end to end.
 const {test, expect} = require('@playwright/test');
-const {QP, INS, MS, start, importPdfs, openPaper, mouseStroke, inkCount, zigzag} = require('./helpers');
+const {act, QP, INS, MS, start, importPdfs, openPaper, mouseStroke, inkCount, zigzag} = require('./helpers');
 
 test('import, write, scratch out, undo, zoom, finish, export, and ink survives a reload', async ({page}) => {
   // Force the download path for export (the share sheet can't be driven in tests).
@@ -21,17 +21,17 @@ test('import, write, scratch out, undo, zoom, finish, export, and ink survives a
   await page.locator('#undo').click();
   expect(await inkCount(page, 1)).toBe(2);
 
-  await page.locator('#zin').click();
+  await act(page, '#zin');
   await expect(page.locator('#zlab')).toHaveText('125%');
-  await page.locator('#zlab').click();
+  await act(page, '#zlab');
   await expect(page.locator('#zlab')).toHaveText('100%');
 
-  await page.locator('#finish').click();
+  await act(page, '#finish');
   await expect(page.locator('.sheet h2')).toContainText(/no answers|Every question page/);
   await expect(page.locator('.sheet')).toContainText('Go to page'); // the question pages without ink are listed
   await page.locator('.sheet [data-x]').click();
 
-  await page.locator('#exportBtn').click();
+  await act(page, '#exportBtn');
   await expect(page.locator('#ep')).toContainText('Ready', {timeout: 30000});
   const [download] = await Promise.all([page.waitForEvent('download'), page.locator('[data-go]').click()]);
   const bytes = require('fs').readFileSync(await download.path());

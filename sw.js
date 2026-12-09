@@ -3,9 +3,9 @@
 // - The app's own files: serve the cached copy, refresh it in the background, but only replace it with a
 //   genuine copy. A filtered network (e.g. a school web filter) can answer with a block page, a redirect
 //   or an error instead; those are never cached, so the installed app keeps working from its own copy.
-const CACHE = 'paperpad-v10';
+const CACHE = 'paperpad-v11';
 const ASSETS = [
-  './', 'index.html', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png',
+  './', 'index.html', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png', 'vendor/perfect-freehand.js',
   'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js',
   'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js'

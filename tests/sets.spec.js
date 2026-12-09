@@ -1,6 +1,6 @@
 // Task 4: paper sets (question paper + insert + mark scheme).
 const {test, expect} = require('@playwright/test');
-const {QP, INS, MS, GERMAN, start, importPdfs, openPaper} = require('./helpers');
+const {act, QP, INS, MS, GERMAN, start, importPdfs, openPaper} = require('./helpers');
 
 test('file names give each paper a role and a shared set key', async ({page}) => {
   await start(page);
@@ -31,7 +31,7 @@ test('import suggests a set; the set is one stacked card that opens the paper wi
 
   await openPaper(page, 'AQA 84631H JUN24');
   await expect(page.locator('#vtitle')).toHaveText('AQA-84631H-QP-JUN24');
-  await page.locator('#split').click();
+  await act(page, '#split');
   await expect(page.locator('#side')).toBeVisible();
   await expect.poll(() => page.evaluate(() => window.__pp.side && window.__pp.side.paper.title)).toBe('AQA-84631H-INS-JUN24');
   await page.locator('#sidepick').selectOption({label: 'Mark scheme: AQA-84631H-MS-JUN24'});

@@ -1,39 +1,39 @@
 // Task 7: page jump, flags, remembered place, eraser options, first-run hint.
 const {test, expect} = require('@playwright/test');
-const {QP, LONG, start, importPdfs, openPaper, mouseStroke, inkCount} = require('./helpers');
+const {act, QP, LONG, start, importPdfs, openPaper, mouseStroke, inkCount} = require('./helpers');
 
 test('go to a page, flag it, and find it again from the page sheet and Finish', async ({page}) => {
   await start(page); await importPdfs(page, [QP]); await openPaper(page, 'QP-JUN24');
-  await expect(page.locator('#pageBtn')).toHaveText('1/6');
-  await page.locator('#pageBtn').click();
+  await expect(page.locator('#pageNum')).toHaveText('1/6');
+  await act(page, '#pageBtn');
   await page.locator('#gp').fill('4');
   await page.locator('[data-go]').click();
-  await expect(page.locator('#pageBtn')).toHaveText('4/6');
+  await expect(page.locator('#pageNum')).toHaveText('4/6');
 
-  await page.locator('#flagBtn').click();
+  await act(page, '#flagBtn');
   await expect(page.locator('#flagBtn')).toHaveAttribute('aria-pressed', 'true');
   await expect(page.locator('#pane .page').nth(3)).toHaveClass(/flagged/);
   await page.evaluate(() => window.__pp.view.goTo(0));
-  await expect(page.locator('#pageBtn')).toHaveText('1/6');
-  await page.locator('#pageBtn').click();
+  await expect(page.locator('#pageNum')).toHaveText('1/6');
+  await act(page, '#pageBtn');
   await page.locator('.sheet [data-p="3"]').click();
-  await expect(page.locator('#pageBtn')).toHaveText('4/6');
+  await expect(page.locator('#pageNum')).toHaveText('4/6');
 
-  await page.locator('#finish').click();
+  await act(page, '#finish');
   await expect(page.locator('.sheet')).toContainText('Flagged: page 4');
 });
 
 test('a paper reopens at the same zoom and place, and keeps its flags', async ({page}) => {
   await start(page); await importPdfs(page, [LONG]); await openPaper(page, 'Physics-long-40-pages');
   await page.evaluate(() => { window.__pp.view.setZoom(2); });
-  await page.locator('#pageBtn').click(); await page.locator('#gp').fill('17'); await page.locator('[data-go]').click();
-  await expect(page.locator('#pageBtn')).toHaveText('17/40');
-  await page.locator('#flagBtn').click();
+  await act(page, '#pageBtn'); await page.locator('#gp').fill('17'); await page.locator('[data-go]').click();
+  await expect(page.locator('#pageNum')).toHaveText('17/40');
+  await act(page, '#flagBtn');
   await page.locator('#back').click(); await expect(page.locator('#lib')).toBeVisible();
   await page.reload(); await start(page);
   await openPaper(page, 'Physics-long-40-pages').catch(() => {}); // page 1 isn't on screen any more
   await expect(page.locator('#zlab')).toHaveText('200%');
-  await expect(page.locator('#pageBtn')).toHaveText('17/40');
+  await expect(page.locator('#pageNum')).toHaveText('17/40');
   await expect(page.locator('#flagBtn')).toHaveAttribute('aria-pressed', 'true');
 });
 
@@ -82,5 +82,5 @@ test('the toolbar fits an iPad in portrait without scrolling sideways', async ({
   const fits = await page.evaluate(() => { const tb = document.querySelector('#tb'); return tb.scrollWidth <= tb.clientWidth + 1; });
   expect(fits).toBe(true);
   await expect(page.locator('#back')).toBeInViewport();
-  await expect(page.locator('#exportBtn')).toBeInViewport();
+  await expect(page.locator('#moreBtn')).toBeInViewport();
 });

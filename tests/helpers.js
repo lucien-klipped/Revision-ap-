@@ -75,6 +75,16 @@ async function pointerStroke(page, pageIdx, pts, {type = 'pen', width = 1, heigh
   }, {abs: abs.map(({x, y}) => ({x, y})), pageIdx, type, width, height, id, holdMs, primary});
 }
 
+/** Clicks a control, opening the "more" menu or the colour popover first if it lives there. */
+async function act(page, sel) {
+  const el = page.locator(sel);
+  if (!(await el.isVisible())) {
+    if (await page.locator('#morePop').locator(sel).count()) await page.locator('#moreBtn').click();
+    else if (await page.locator('#inkPop').locator(sel).count()) await page.locator('#inkBtn').click();
+  }
+  await el.click();
+}
+
 const inkCount = (page, i) => page.evaluate(i => (window.__pp.view.ink[i] || []).length, i);
 
 /** A horizontal zigzag (scratch-out) across a box, in page fractions. */
@@ -84,4 +94,4 @@ function zigzag(x0, x1, y, h, n = 7) {
   return pts;
 }
 
-module.exports = {reveal, FIX, QP, INS, MS, GERMAN, LONG, start, importPdfs, openPaper, at, mouseStroke, pointerStroke, inkCount, zigzag};
+module.exports = {act, reveal, FIX, QP, INS, MS, GERMAN, LONG, start, importPdfs, openPaper, at, mouseStroke, pointerStroke, inkCount, zigzag};
