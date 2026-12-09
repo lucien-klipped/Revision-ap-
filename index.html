@@ -626,34 +626,67 @@ function moved(s, dx, dy) {
 }
 
 /* scratch-out: a fast back-and-forth zigzag over existing ink erases it */
-function sweeps(v) {
+/* Scribble to erase. A scribble is a fast, dense back-and-forth in ANY direction (side to side, up and
+   down along a word, diagonal or loopy). It erases only the strokes it actually covers, so writing on
+   empty space or beside other writing never erases. Circling, underlining, a single strike-through or a
+   tick are not scribbles (too few full sweeps). */
+function sweeps(v, th) {
   let dir = 0, rev = 0, start = v[0], ext = v[0]; const runs = [];
   for (const x of v) {
-    if (!dir) { if (Math.abs(x - start) > 4) { dir = Math.sign(x - start); ext = x; } continue; }
+    if (!dir) { if (Math.abs(x - start) > th) { dir = Math.sign(x - start); ext = x; } continue; }
     if ((x - ext) * dir > 0) { ext = x; continue; }
-    if (Math.abs(x - ext) > 4) { runs.push(Math.abs(ext - start)); start = ext; ext = x; dir = -dir; rev++; }
+    if (Math.abs(x - ext) > th) { runs.push(Math.abs(ext - start)); start = ext; ext = x; dir = -dir; rev++; }
   }
   if (dir) runs.push(Math.abs(ext - start));
   return {rev, runs};
 }
+/** Shape test on a stroke in pixels: returns {sweeps, spacing} if it is a scribble, else null. */
+function scribbleShape(P, dur) {
+  const n = P.length; if (n < 8 || dur > SCRIBBLE_MS) return null;
+  let mx = 0, my = 0; for (const [x, y] of P) { mx += x; my += y; } mx /= n; my /= n;
+  let sxx = 0, syy = 0, sxy = 0; for (const [x, y] of P) { const dx = x - mx, dy = y - my; sxx += dx * dx; syy += dy * dy; sxy += dx * dy; }
+  const th = 0.5 * Math.atan2(2 * sxy, sxx - syy), ux = Math.cos(th), uy = Math.sin(th);
+  const U = P.map(([x, y]) => (x - mx) * ux + (y - my) * uy), V = P.map(([x, y]) => -(x - mx) * uy + (y - my) * ux);
+  const range = v => Math.max(...v) - Math.min(...v), eU = range(U), eV = range(V);
+  if (Math.max(eU, eV) < 12) return null;
+  let len = 0; for (let i = 1; i < n; i++) len += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]);
+  // sweeps along an axis that cover most of it: a zigzag has at least 4 of them
+  const full = (vals, ext) => { if (ext < 8) return 0; const r = sweeps(vals, Math.max(3, ext * 0.12)); return r.runs.filter(x => x >= Math.max(10, ext * 0.3)).length; };
+  const fu = full(U, eU), fv = full(V, eV), k = Math.max(fu, fv);
+  if (k < 4) return null;
+  if (len < 1.5 * (eU + eV)) return null; // it goes back and forth over itself, not just along
+  // how far apart neighbouring sweeps are: the width of the band the scribble covers
+  const along = fv >= fu ? eU : eV;
+  return {sweeps: k, spacing: along / Math.max(1, k - 1)};
+}
+function distToPath(x, y, P) {
+  let best = Infinity;
+  for (let i = 1; i < P.length; i++) {
+    const [ax, ay] = P[i - 1], [bx, by] = P[i], dx = bx - ax, dy = by - ay, L = dx * dx + dy * dy;
+    const t = L ? Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / L)) : 0;
+    const d = Math.hypot(x - (ax + t * dx), y - (ay + t * dy)); if (d < best) best = d;
+  }
+  return best;
+}
 function scratchTargets(list, s, rw, rh, dur) {
-  const a = s.p, n = a.length / 3; if (n < 10 || dur > 2500) return null;
-  const xs = [], ys = []; for (let i = 0; i < n; i++) { xs.push(a[i * 3] * rw); ys.push(a[i * 3 + 1] * rh); }
-  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-  const bw = x1 - x0, bh = y1 - y0; let len = 0;
-  for (let i = 1; i < n; i++) len += Math.hypot(xs[i] - xs[i - 1], ys[i] - ys[i - 1]);
-  const horiz = bw >= bh, ext = horiz ? bw : bh, {rev, runs} = sweeps(horiz ? xs : ys);
-  const mean = runs.reduce((t, r) => t + r, 0) / Math.max(1, runs.length);
-  if (rev < 3 || ext < 14 || len < 3 * ext || mean < 0.5 * ext) return null;
-  const pad = 6, inBox = (x, y) => x >= x0 - pad && x <= x1 + pad && y >= y0 - pad && y <= y1 + pad;
+  const a = s.p, P = []; for (let i = 0; i < a.length; i += 3) P.push([a[i] * rw, a[i + 1] * rh]);
+  const shape = scribbleShape(P, dur); if (!shape) return null;
+  const reach = Math.max(9, Math.min(22, shape.spacing * 0.75)); // a point between two sweeps is covered
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const [x, y] of P) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
   const hits = list.filter(t => {
     if (!t.p) return false;
-    const b = t.p, m = b.length / 3; let k = 0;
-    for (let i = 0; i < m; i++) if (inBox(b[i * 3] * rw, b[i * 3 + 1] * rh)) k++;
-    return k / m >= 0.35;
+    const b = t.p, m = b.length / 3; let inside = 0, near = 0;
+    for (let i = 0; i < m; i++) {
+      const x = b[i * 3] * rw, y = b[i * 3 + 1] * rh;
+      if (x < x0 - reach || x > x1 + reach || y < y0 - reach || y > y1 + reach) continue;
+      inside++; if (distToPath(x, y, P) <= reach) near++;
+    }
+    return near / m >= 0.4; // mostly under the scribble
   });
   return hits.length ? hits : null;
 }
+const SCRIBBLE_MS = 2200;
 
 /* ---------- a scrollable, zoomable PDF with an ink layer per page ---------- */
 const ERASER_R = [7, 13, 24]; // CSS px
@@ -841,6 +874,16 @@ class DocView {
     this.addPts(e); this.live();
   }
   cancelStroke() { const c = this.cur; if (!c) return; this.cur = null; this.clearLive(c.pg); this.drawInk(c.pg); }
+  /* erased-by-scribble strokes (and the scribble) fade out on the overlay for a moment */
+  fadeOut(pg, items) {
+    const L = pg.livec; if (!L.width) return; const t0 = performance.now();
+    const step = now => {
+      const k = 1 - (now - t0) / 220, ctx = L.getContext('2d'); ctx.clearRect(0, 0, L.width, L.height);
+      if (k <= 0 || this.cur) return;
+      ctx.save(); ctx.globalAlpha = k * 0.55; paintStrokes(ctx, items, L.width, L.height); ctx.restore(); requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  }
   clearLive(pg) { const L = pg.livec; if (L.width) L.getContext('2d').clearRect(0, 0, L.width, L.height); }
   addPts(e) {
     const c = this.cur, evs = (e.getCoalescedEvents && e.getCoalescedEvents().length) ? e.getCoalescedEvents() : [e];
@@ -902,7 +945,7 @@ class DocView {
     const list = this.ink[pg.i] || (this.ink[pg.i] = []);
     if (s.t === 'p' && S.scratch) {
       const hits = scratchTargets(list, s, c.r.width, c.r.height, performance.now() - c.t0);
-      if (hits) { this.ink[pg.i] = list.filter(t => !hits.includes(t)); this.drawInk(pg); this.commit({pg: pg.i, added: [], removed: hits}); return; }
+      if (hits) { this.ink[pg.i] = list.filter(t => !hits.includes(t)); this.drawInk(pg); this.commit({pg: pg.i, added: [], removed: hits}); this.fadeOut(pg, [...hits, s]); return; }
     }
     list.push(s); this.drawInk(pg); this.commit({pg: pg.i, added: [s], removed: []});
   }
@@ -1468,7 +1511,7 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape') { const s = 
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 loadLib();
-window.__pp = {get view() { return view; }, get side() { return side; }, makeZip, readZip, S, T, scratchTargets, lassoPick, setKey, roleOf, budget: PIXEL_BUDGET};
+window.__pp = {get view() { return view; }, get side() { return side; }, makeZip, readZip, S, T, scratchTargets, scribbleShape, lassoPick, setKey, roleOf, budget: PIXEL_BUDGET};
 }
 </script>
 </body>

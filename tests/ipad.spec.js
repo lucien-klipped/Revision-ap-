@@ -89,3 +89,14 @@ test('a stroke that ends over a toast or the toolbar still finishes, and the nex
   await pointerStroke(page, 1, [[0.3, 0.5], [0.4, 0.51], [0.5, 0.5]], {type: 'pen', id: 42});
   expect(await inkCount(page, 1)).toBeGreaterThanOrEqual(1);
 });
+
+test('with the Pencil: an up-and-down scribble over a word erases it, and undo brings it back', async ({page}) => {
+  await pointerStroke(page, 1, Array.from({length: 25}, (_, i) => [0.25 + 0.2 * i / 24, 0.4 + 0.012 * Math.sin(i)]), {type: 'pen', id: 61});
+  expect(await inkCount(page, 1)).toBe(1);
+  const scribble = [];
+  for (let k = 0; k <= 10; k++) { scribble.push([0.245 + 0.21 * k / 10, k % 2 ? 0.385 : 0.415]); }
+  await pointerStroke(page, 1, scribble.flatMap((p, i) => i ? [[(p[0] + scribble[i - 1][0]) / 2, (p[1] + scribble[i - 1][1]) / 2], p] : [p]), {type: 'pen', id: 62});
+  expect(await inkCount(page, 1)).toBe(0);
+  await page.locator('#undo').click();
+  expect(await inkCount(page, 1)).toBe(1);
+});
