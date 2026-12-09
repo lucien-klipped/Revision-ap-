@@ -1344,7 +1344,7 @@ function openSettings() {
 $('#libSettings').onclick = openSettings;
 document.addEventListener('keydown', e => { if (e.key === 'Escape') { const s = document.querySelector('.scrim'); if (s) s.remove(); } });
 
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) navigator.serviceWorker.register('sw.js').catch(() => {});
 loadLib();
 window.__pp = {get view() { return view; }, get side() { return side; }, makeZip, readZip, S, T, scratchTargets, lassoPick, setKey, roleOf, budget: PIXEL_BUDGET};
 }
